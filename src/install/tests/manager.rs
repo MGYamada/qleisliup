@@ -5,8 +5,8 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
-const PROXIES: [&str; 8] = [
-    "qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc", "qlirgo", "qlinties",
+const PROXIES: [&str; 9] = [
+    "qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc", "qlirgo", "qlinties", "qlilint",
 ];
 type NativeCache = BTreeMap<(String, String), Vec<u8>>;
 static NATIVE: OnceLock<Mutex<NativeCache>> = OnceLock::new();
@@ -297,7 +297,7 @@ fn self_update_accepts_legacy_ownership_and_preserves_its_proxy_layout() {
     let ownership =
         serde_json::to_vec(&json!({"schema":1,"host":host(),"authenticated":true})).unwrap();
     write(&marker, &ownership);
-    for tool in ["qlirgo", "qlinties"] {
+    for tool in ["qlirgo", "qlinties", "qlilint"] {
         fs::remove_file(bin.join(tool)).unwrap();
     }
     refresh(&mut fixture, "0.1.1", 2);
@@ -844,4 +844,155 @@ fn failure_after_rename_reports_publication_and_needs_no_version_pointer_repair(
         native("0.2.0", "valid")
     );
     apply(&fixture, update_mode(&fixture, "0.2.0")).unwrap();
+}
+
+// Use an independently verified upstream binary inventory and an actual manager
+// candidate. The enclosing TUF repository is still the isolated test fixture.
+#[test]
+#[ignore = "requires verified v0.3.1 binaries and a built v0.1.7 manager"]
+fn qualify_published_pair_with_manager_candidate() {
+    let input = |name| PathBuf::from(std::env::var_os(name).expect(name));
+    let bin = input("QLEISLIUP_QUALIFY_BIN");
+    let manager = input("QLEISLIUP_QUALIFY_MANAGER");
+    let compiler_commit = std::env::var("QLEISLIUP_QUALIFY_QLEISLI_COMMIT").unwrap();
+    let mut fixture = Fixture::new();
+    let host = host();
+    let version = "0.3.1";
+    let root = format!("{version}-{host}");
+    let manifest = json!({
+        "schema": 3,
+        "qleisli": version,
+        "std": version,
+        "std_kind": "embedded",
+        "qlirgo": version,
+        "qlirgo_checker_qleisli": version,
+        "verifier": {"kind": "qleisli-kernel", "path": "bin/qleisli-kernel"},
+        "compiler_commit": compiler_commit,
+        "verifier_commit": compiler_commit,
+        "host": host,
+    });
+    let mut archive = tar::Builder::new(Vec::new());
+    append(
+        &mut archive,
+        &format!("{root}/toolchain.json"),
+        &serde_json::to_vec(&manifest).unwrap(),
+        0o644,
+        tar::EntryType::Regular,
+    );
+    for tool in [
+        "qleisli",
+        "qleisli-kernel",
+        "qlirgo",
+        "qlilint",
+        "qlifmt",
+        "qlidoc",
+    ] {
+        append(
+            &mut archive,
+            &format!("{root}/bin/{tool}"),
+            &fs::read(bin.join(tool)).unwrap(),
+            0o755,
+            tar::EntryType::Regular,
+        );
+    }
+    for name in ["LICENSE", "NOTICE"] {
+        append(
+            &mut archive,
+            &format!("{root}/{name}"),
+            b"test archive only",
+            0o644,
+            tar::EntryType::Regular,
+        );
+    }
+    let archive = zstd::stream::encode_all(archive.into_inner().unwrap().as_slice(), 1).unwrap();
+    fixture.add_bundle(version, host, manifest, archive);
+    refresh(&mut fixture, "0.1.6", 2);
+    apply(&fixture, Mode::Bootstrap).unwrap();
+    let version = ExactVersion::parse(version).unwrap();
+    let selector = Selector::Release(version.clone());
+    run(
+        &fixture.home,
+        &selector,
+        host,
+        fixture.source(),
+        &|_| Ok(()),
+    )
+    .unwrap();
+    crate::selection::set_default(&fixture.home, &version, host).unwrap();
+
+    let candidate = env!("CARGO_PKG_VERSION");
+    manager_release(&mut fixture, candidate, fs::read(manager).unwrap());
+    fixture.publish(3, FUTURE, FUTURE, true);
+    assert_eq!(
+        apply(&fixture, update_mode(&fixture, "0.1.6"))
+            .unwrap()
+            .to_string(),
+        candidate
+    );
+    let requests = fixture.requests.load(Ordering::Relaxed);
+    let root = fixture.home.path.join("toolchains").join(root);
+    let project = fixture.home.path.join("qualification-project");
+    write(
+        &project.join("Qlirgo.toml"),
+        br#"schema-version = 2
+[qrate]
+name = "smoke"
+version = "0.1.0"
+edition = "2026"
+[source]
+root = "src"
+[tests]
+root = "tests"
+[docs]
+root = "docs"
+"#,
+    );
+    write(
+        &project.join("src/smoke.qli"),
+        b"pub unitary fn identity(q: Q<Bit>) -> Q<Bit> { q }\n",
+    );
+    fs::create_dir(project.join("tests")).unwrap();
+    fs::create_dir(project.join("docs")).unwrap();
+    let guard = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/without_developer_tools.sh");
+    let run_tool = |path: &Path, args: &[&str], kernel: Option<&Path>| {
+        let mut command = Command::new("sh");
+        command
+            .arg(&guard)
+            .arg(path)
+            .args(args)
+            .current_dir(&project)
+            .env("QLEISLIUP_HOME", &fixture.home.path)
+            .env_remove("QLEISLIUP_TOOLCHAIN")
+            .env_remove("QLEISLIUP_DEFAULT_KERNEL")
+            .env_remove("QLEISLI_KERNEL");
+        if let Some(kernel) = kernel {
+            command.env("QLEISLI_KERNEL", kernel);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{path:?} {args:?}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        output.stdout
+    };
+    for (tool, args) in [
+        ("qleisli", &["check", ".", "--format=json"][..]),
+        ("qlirgo", &["check", "--format=json"]),
+        ("qlirgo", &["lint", "--format=json"]),
+        ("qlilint", &["src", "--format=json"]),
+    ] {
+        let direct = run_tool(
+            &root.join("bin").join(tool),
+            args,
+            Some(&root.join("bin/qleisli-kernel")),
+        );
+        let proxied = run_tool(&fixture.home.path.join("bin").join(tool), args, None);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&direct).unwrap(),
+            serde_json::from_slice::<Value>(&proxied).unwrap()
+        );
+    }
+    assert_eq!(fixture.requests.load(Ordering::Relaxed), requests);
 }

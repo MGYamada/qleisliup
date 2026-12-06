@@ -25,6 +25,33 @@ mod unix {
         path: PathBuf,
     }
 
+    #[derive(Clone, Copy)]
+    struct Mount {
+        device: u64,
+        id: Option<u64>,
+    }
+
+    impl Mount {
+        fn contains(self, child: Self) -> bool {
+            self.device == child.device
+                && !matches!((self.id, child.id), (Some(a), Some(b)) if a != b)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn mount_id(file: &File, path: &Path) -> Result<Option<u64>> {
+        use rustix::fs::{StatxFlags, statx};
+        use rustix::io::Errno;
+
+        match statx(file, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID) {
+            Ok(stat) => Ok(StatxFlags::from_bits_retain(stat.stx_mask)
+                .contains(StatxFlags::MNT_ID)
+                .then_some(stat.stx_mnt_id)),
+            Err(Errno::NOSYS | Errno::INVAL | Errno::OPNOTSUPP) => Ok(None),
+            Err(error) => Err(Error::file(path, error)),
+        }
+    }
+
     impl Directory {
         fn child(&self, name: &CStr) -> Result<Option<Self>> {
             let path = self.path.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
@@ -53,6 +80,16 @@ mod unix {
                 .metadata()
                 .map_err(|e| Error::file(&self.path, e))?;
             Ok((metadata.dev(), metadata.ino()))
+        }
+
+        fn mount(&self) -> Result<Mount> {
+            Ok(Mount {
+                device: self.identity()?.0,
+                #[cfg(target_os = "linux")]
+                id: mount_id(&self.file, &self.path)?,
+                #[cfg(not(target_os = "linux"))]
+                id: None,
+            })
         }
 
         fn entries(&self) -> Result<Dir> {
@@ -97,7 +134,8 @@ mod unix {
             if Some(identity) == keep {
                 continue;
             }
-            if identity.0 != parent.identity()?.0 {
+            let mount = directory.mount()?;
+            if !parent.mount()?.contains(mount) {
                 return Err(Error::file(
                     &directory.path,
                     "stale cleanup refuses a filesystem boundary",
@@ -107,7 +145,7 @@ mod unix {
             visit(
                 &directory,
                 Path::new(""),
-                identity.0,
+                mount,
                 proxies,
                 false,
                 &mut scan_budget,
@@ -117,7 +155,7 @@ mod unix {
             visit(
                 &directory,
                 Path::new(""),
-                identity.0,
+                mount,
                 proxies,
                 true,
                 &mut removal_budget,
@@ -138,7 +176,7 @@ mod unix {
     fn visit(
         directory: &Directory,
         relative: &Path,
-        device: u64,
+        mount: Mount,
         proxies: bool,
         remove: bool,
         remaining: &mut usize,
@@ -170,7 +208,7 @@ mod unix {
                     let child = directory
                         .child(name)?
                         .ok_or_else(|| Error::file(&path, "stale directory disappeared"))?;
-                    if child.identity()?.0 != device {
+                    if !mount.contains(child.mount()?) {
                         return Err(Error::file(
                             &path,
                             "stale cleanup refuses a filesystem boundary",
@@ -179,7 +217,7 @@ mod unix {
                     visit(
                         &child,
                         &relative,
-                        device,
+                        mount,
                         proxies,
                         remove,
                         remaining,
@@ -231,6 +269,28 @@ mod unix {
                 .map_err(|e| Error::file(&directory.path, e))?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn equal_device_does_not_override_distinct_mount_ids() {
+        let mount = Mount {
+            device: 1,
+            id: Some(7),
+        };
+        assert!(mount.contains(mount));
+        assert!(!mount.contains(Mount {
+            device: 1,
+            id: Some(8)
+        }));
+        assert!(!mount.contains(Mount {
+            device: 2,
+            id: None
+        }));
+        assert!(mount.contains(Mount {
+            device: 1,
+            id: None
+        }));
     }
 
     fn generations(state: &Directory, remaining: &mut usize) -> Result<()> {

@@ -9,6 +9,44 @@ permissions:
   contents: read
 
 jobs:
+  agent-guidelines:
+    name: Check agent guidelines
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify AGENTS.md and CLAUDE.md
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          max_lines = 100
+          max_bytes = 6000
+          contents = {}
+          errors = []
+          for name in ("AGENTS.md", "CLAUDE.md"):
+              try:
+                  content = Path(name).read_bytes()
+                  lines = len(content.decode("utf-8").splitlines())
+              except (OSError, UnicodeError) as error:
+                  errors.append(f"{name}: {error}")
+                  continue
+
+              contents[name] = content
+              if lines > max_lines:
+                  errors.append(f"{name}: {lines} lines exceeds the {max_lines}-line limit")
+              if len(content) > max_bytes:
+                  errors.append(f"{name}: {len(content)} UTF-8 bytes exceeds the {max_bytes}-byte limit")
+
+          if len(contents) == 2 and contents["AGENTS.md"] != contents["CLAUDE.md"]:
+              errors.append("AGENTS.md and CLAUDE.md must be byte-for-byte identical. Update both together.")
+          if errors:
+              raise SystemExit("\n".join(errors))
+          PY
+
   rust:
     name: ${{ matrix.target }} / Rust ${{ matrix.toolchain }}
     runs-on: ${{ matrix.os }}
@@ -16,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: ["1.85.0", "stable"]
+        toolchain: ["1.85.0", "1.99.1"]
         target:
           - x86_64-unknown-linux-musl
           - x86_64-apple-darwin

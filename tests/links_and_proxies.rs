@@ -15,8 +15,8 @@ use std::sync::OnceLock;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-const TOOLS: [&str; 8] = [
-    "qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc", "qlirgo", "qlinties",
+const TOOLS: [&str; 9] = [
+    "qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc", "qlirgo", "qlinties", "qlilint",
 ];
 static NATIVE: OnceLock<(TempDir, PathBuf)> = OnceLock::new();
 

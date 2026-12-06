@@ -1,6 +1,6 @@
 # Publishing the source package
 
-Version 0.1.6 is prepared for source distribution on crates.io and GitHub.
+Version 0.1.7 is prepared for source distribution on crates.io and GitHub.
 Registry upload requires separate authorization. Production Qleisli
 distribution, manager artifacts, endpoints, and trust roots remain a separate
 task. See the [implementation plan](implementation-plan.md).
@@ -8,7 +8,8 @@ task. See the [implementation plan](implementation-plan.md).
 ## Package contents
 
 Cargo.toml is the product version source and restricts publication to crates.io.
-Its explicit include list contains both executable sources, Cargo.lock, README,
+Its explicit include list contains both executable sources, Cargo.lock,
+the pinned rust-toolchain.toml, README,
 CHANGELOG, Apache-2.0 LICENSE, NOTICE, working guidelines, design/release docs,
 integration tests, native fixture sources, CLI/runtime smoke scripts, and the
 reusable developer-tool guard with its negative checks. Cargo adds
@@ -26,8 +27,9 @@ Cargo.lock, README, the specification, implementation plan, and release notes
 agree on the product version, and that CHANGELOG records the actual changes.
 Retain historical version examples and prior release notes.
 
-Run these development checks with Rust 1.85.0 and stable, selecting the intended
-compiler for Cargo and rustfmt, and inspect the supported-host CI results:
+Run these checks with the primary Rust 1.99.1 toolchain and independently with
+Rust 1.85.0 (MSRV). Select the intended compiler for Cargo and rustfmt, and
+inspect the supported-host CI results:
 
 ```sh
 cargo build --frozen
@@ -42,6 +44,28 @@ sh scripts/check_runtime_guard.sh
 sh scripts/check_cargo_free.sh target/release/qleisliup
 git diff --check
 ```
+
+### Qualify the upstream pair
+
+For Qleisli and qlirgo 0.3.1, prepare a directory with the verified compiler,
+matching native kernel, and four qlirgo executables. Use the host's native
+artifacts and verify the upstream release checksums. Record the compiler and
+kernel commit and whether any component was built locally from published
+sources. Build the manager candidate using the pinned Rust toolchain.
+
+```sh
+cargo build --release --frozen --bins
+QLEISLIUP_QUALIFY_BIN=/absolute/path/to/verified/bin \
+QLEISLIUP_QUALIFY_MANAGER="$PWD/target/release/qleisliup" \
+QLEISLIUP_QUALIFY_QLEISLI_COMMIT=e36e64bee474b5bef58b7bb258778b3c89c5a2c9 \
+cargo test --frozen --bin qleisliup qualify_published_pair_with_manager_candidate -- --ignored
+```
+
+This opt-in test uses isolated TUF metadata. It installs the toolchain, updates
+the test manager to the actual release candidate, and compares direct and
+proxied checks and lint operations with developer tools trapped on PATH.
+
+### Verify the source package
 
 Audit the exact Cargo.lock with a
 current RustSec database using `cargo audit`; resolve reported vulnerabilities
@@ -63,12 +87,12 @@ Do not skip package verification. For review of uncommitted preparation changes,
 Use `--offline` for a cached dry run when registry access is unavailable, and
 record that the live registry and account permissions were not checked.
 
-The archive is written to `target/package/qleisliup-0.1.6.crate`. Check that
+The archive is written to `target/package/qleisliup-0.1.7.crate`. Check that
 LICENSE, NOTICE, Cargo.lock, both executable entry points, and native fixtures
 are present. Test the extracted source as well:
 
 ```sh
-cd target/package/qleisliup-0.1.6
+cd target/package/qleisliup-0.1.7
 cargo test --frozen --all-targets
 cargo build --frozen
 sh scripts/check_cli.sh target/debug/qleisliup

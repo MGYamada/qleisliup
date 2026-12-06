@@ -78,7 +78,7 @@ pub(crate) fn resolve(home: &Home, request: &Request, host: &str) -> Result<Tool
                 .join("toolchains")
                 .join(format!("{version}-{host}"));
             match fs::symlink_metadata(&root) {
-                Ok(_) => Toolchain::release(home, version, host, &home.identities()?),
+                Ok(_) => Toolchain::release(home, version, host, &home.ledger()?),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     let remedy = if matches!(request.source, Source::Repository(_)) {
                         "qleisliup sync".to_owned()
@@ -156,7 +156,7 @@ fn default_version(home: &Home, selector: &Selector) -> Result<ExactVersion> {
 }
 
 pub(crate) fn list(home: &Home) -> Result<String> {
-    let identities = home.identities()?;
+    let ledger = home.ledger()?;
     let settings = home.settings()?;
     let links = home.links()?;
     let mut entries = Vec::new();
@@ -186,7 +186,7 @@ pub(crate) fn list(home: &Home) -> Result<String> {
         }
         releases.sort();
         for (version, host) in releases {
-            let toolchain = Toolchain::release(home, &version, host, &identities)?;
+            let toolchain = Toolchain::release(home, &version, host, &ledger)?;
             let default = match &settings.default {
                 DefaultValue::Version(value) if *value == version.to_string() => {
                     "; global default version"

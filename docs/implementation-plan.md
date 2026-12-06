@@ -1,8 +1,8 @@
-# qleisliup 0.1.6 implementation plan
+# qleisliup 0.1.7 implementation plan
 
 ## Delivery boundary
 
-Development is temporarily suspended at version 0.1.6 while the maintainer
+Development is temporarily suspended at version 0.1.7 while the maintainer
 focuses on developing Qleisli itself.
 
 The current delivery is **Stage 4: bootstrap and manager self-update**, following
@@ -10,12 +10,18 @@ offline selection, exact defaults/pins, local links, Unix proxies, and TUF
 transactional toolchain installation, together
 with the adopted [specification](specification.md), development files, tests,
 and CI. Production endpoints/trust remain unconfigured. The Cargo package
-version is 0.1.6, prepared for source distribution on crates.io and GitHub. The
+version is 0.1.7, prepared for source distribution on crates.io and GitHub. The
 package includes no prebuilt manager binary or available Qleisli distribution.
 
+Current development and release CI pin Rust 1.99.1 and validate Rust 1.85.0
+separately. qleisliup owns no Lean or Mathlib build or CI environment. The
+upstream native kernel carries its own versioned toolchain provenance.
+
+The Qleisli and qlirgo 0.3.1 pair uses schema 3 manifests and receipts,
+with a `qlilint` proxy and native kernel selection.
 The Qleisli 0.3.0 and qlirgo 0.2.0 pair uses schema 2 manifests and receipts,
 with `qlirgo` and `qlinties` proxies and native kernel selection. Schema 1
-toolchains and bootstrap ownership are supported for existing installations.
+toolchains and schema 1 and 2 bootstrap ownership remain supported.
 
 Keep delivery in this order: **local selection → links and proxies → TUF and
 transactional installation → bootstrap and self-update**. Each later stage
@@ -318,7 +324,7 @@ builds qleisliup and qleisliup-init from the shared private core. No public
 integration library is introduced, and qleisliup remains the default run target.
 Bootstrap authenticates the independent manager channel/manifest/native target,
 verifies a staged executable and its version, then atomically publishes the
-manager, eight proxy links, and immutable ownership marker as one bin directory.
+manager, nine proxy links, and immutable ownership marker as one bin directory.
 It requires an absent bin destination and leaves shell files and selection alone.
 
 Self-update checks the managed path, ownership marker, hardlink count, local

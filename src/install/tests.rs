@@ -50,6 +50,12 @@ fn meta(bytes: &[u8], version: u64) -> Value {
     value["version"] = json!(version);
     value
 }
+fn identity_path(home: &Path, version: &str) -> PathBuf {
+    home.join("identities/releases")
+        .join(digest(version.as_bytes()))
+        .join("record.json")
+}
+
 fn write(path: &Path, bytes: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
@@ -133,12 +139,15 @@ impl Fixture {
             mutate(&mut internal);
         }
         let archive = bundle_archive(version, &internal);
-        self.contents.insert(
-            format!("releases/{version}/{HOST}.tar.zst"),
-            archive.clone(),
-        );
+        self.add_bundle(version, HOST, internal, archive);
+    }
+
+    fn add_bundle(&mut self, version: &str, host: &str, mut internal: Value, archive: Vec<u8>) {
+        let target = format!("releases/{version}/{host}.tar.zst");
         internal.as_object_mut().unwrap().remove("host");
-        internal["artifacts"] = json!({HOST:{"target":format!("releases/{version}/{HOST}.tar.zst"),"sha256":digest(&archive),"size":archive.len()}});
+        internal["artifacts"] =
+            json!({host:{"target":target,"sha256":digest(&archive),"size":archive.len()}});
+        self.contents.insert(target, archive);
         self.contents.insert(
             format!("releases/{version}/manifest.json"),
             serde_json::to_vec(&internal).unwrap(),
@@ -259,10 +268,10 @@ fn bundle_archive(version: &str, manifest: &Value) -> Vec<u8> {
         0o644,
         tar::EntryType::Regular,
     );
-    let tools = if manifest["schema"] == 2 {
-        ["qleisli", "qlirgo", "qlinties", "qlifmt", "qlidoc"]
-    } else {
-        ["qleisli", "qargo", "qlippy", "qlifmt", "qlidoc"]
+    let tools = match manifest["schema"].as_u64() {
+        Some(2) => ["qleisli", "qlirgo", "qlinties", "qlifmt", "qlidoc"],
+        Some(3) => ["qleisli", "qlirgo", "qlilint", "qlifmt", "qlidoc"],
+        _ => ["qleisli", "qargo", "qlippy", "qlifmt", "qlidoc"],
     };
     for name in tools {
         append(
@@ -423,14 +432,14 @@ fn lifecycle_cleanup_reclaims_only_private_staging_and_preserves_committed_state
     let bootstrap = home.join(private[4]).join("bin");
     fs::create_dir(&bootstrap).unwrap();
     for name in [
-        "qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc", "qlirgo", "qlinties",
+        "qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc", "qlirgo", "qlinties", "qlilint",
     ] {
         symlink("qleisliup", bootstrap.join(name)).unwrap();
     }
     write(&home.join(".qleisliup-manager-not-owned/sentinel"), b"keep");
     let protected = [
         home.join("settings.json"),
-        home.join("identities.json"),
+        identity_path(home, "0.4.0"),
         home.join("channels.json"),
         home.join("metadata/official/current.json"),
         fixture.current().join("root.json"),
@@ -496,13 +505,13 @@ fn lifecycle_cleanup_rejects_symlinks_special_files_and_invalid_pointers() {
             _ => unreachable!(),
         }
         let pointer = fs::read(home.join("metadata/official/current.json")).unwrap();
-        let identity = fs::read(home.join("identities.json")).unwrap();
+        let identity = fs::read(identity_path(home, "0.4.0")).unwrap();
         assert!(
             uninstall(&fixture.home, &ExactVersion::parse("0.4.0").unwrap(), HOST).is_err(),
             "accepted attack {attack}"
         );
         assert!(fixture.final_path("0.4.0").join("bin/qleisli").exists());
-        assert_eq!(fs::read(home.join("identities.json")).unwrap(), identity);
+        assert_eq!(fs::read(identity_path(home, "0.4.0")).unwrap(), identity);
         assert_eq!(
             fs::read(home.join("metadata/official/current.json")).unwrap(),
             pointer
@@ -568,7 +577,7 @@ fn authenticated_install_receipt_offline_reuse_and_inspection() {
         &fixture.home,
         &ExactVersion::parse("0.4.0").unwrap(),
         HOST,
-        &fixture.home.identities().unwrap(),
+        &fixture.home.ledger().unwrap(),
     )
     .unwrap();
     let text = crate::selection::show(&toolchain, &crate::selection::Source::CommandLine).unwrap();
@@ -595,6 +604,28 @@ fn authenticated_install_receipt_offline_reuse_and_inspection() {
     assert!(fixture.final_path("0.4.0").is_dir());
 }
 
+#[test]
+fn exact_install_rechecks_after_an_uninstall_wins_the_lock() {
+    let fixture = Fixture::new();
+    let version = fixture.install("0.4.0").unwrap();
+    let selector = Selector::Release(version.clone());
+    let before = fixture.requests.load(Ordering::Relaxed);
+    std::thread::scope(|scope| {
+        rejected(
+            install_with(&fixture.home, &selector, HOST, || {
+                scope
+                    .spawn(|| uninstall(&fixture.home, &version, HOST))
+                    .join()
+                    .unwrap()
+                    .unwrap();
+            }),
+            "production distribution is not configured",
+        );
+    });
+    assert!(!fixture.final_path("0.4.0").exists());
+    assert_eq!(fixture.requests.load(Ordering::Relaxed), before);
+}
+
 fn qlirgo_manifest(manifest: &mut Value) {
     let fields = manifest.as_object_mut().unwrap();
     fields.remove("qargo");
@@ -616,7 +647,7 @@ fn signed_qlirgo_release_binds_the_tool_suite_and_kernel_offline() {
             &fixture.home,
             &version,
             HOST,
-            &fixture.home.identities().unwrap(),
+            &fixture.home.ledger().unwrap(),
         )
     };
     let toolchain = open().unwrap();
@@ -646,6 +677,35 @@ fn signed_qlirgo_release_binds_the_tool_suite_and_kernel_offline() {
     write(&receipt_path, &serde_json::to_vec(&receipt).unwrap());
     fs::remove_file(toolchain.native_kernel().unwrap()).unwrap();
     rejected(open(), "qleisli-kernel");
+}
+
+#[test]
+fn signed_qlilint_bundle_preserves_its_distinct_inventory() {
+    let mut fixture = Fixture::new();
+    fixture.bundle(
+        "0.3.1",
+        Some(|manifest| {
+            qlirgo_manifest(manifest);
+            manifest["schema"] = json!(3);
+            manifest["qlirgo"] = json!("0.3.1");
+            manifest["qlirgo_checker_qleisli"] = json!("0.3.1");
+        }),
+    );
+    fixture.publish(2, FUTURE, FUTURE, true);
+    let version = fixture.install("0.3.1").unwrap();
+    let toolchain = Toolchain::release(
+        &fixture.home,
+        &version,
+        HOST,
+        &fixture.home.ledger().unwrap(),
+    )
+    .unwrap();
+    toolchain.executable("qlilint").unwrap();
+    rejected(
+        toolchain.executable("qlinties"),
+        "does not provide qlinties",
+    );
+    assert!(toolchain.native_kernel().is_some());
 }
 
 #[test]
@@ -720,7 +780,7 @@ fn remembered_identity_rejects_republication_after_uninstall() {
     let mut fixture = Fixture::new();
     fixture.install("0.4.0").unwrap();
     uninstall(&fixture.home, &ExactVersion::parse("0.4.0").unwrap(), HOST).unwrap();
-    let before = fs::read(fixture.home.path.join("identities.json")).unwrap();
+    let before = fs::read(identity_path(&fixture.home.path, "0.4.0")).unwrap();
     fixture.bundle(
         "0.4.0",
         Some(|m| m["compiler_commit"] = json!("c".repeat(40))),
@@ -729,7 +789,7 @@ fn remembered_identity_rejects_republication_after_uninstall() {
     rejected(fixture.install("0.4.0"), "republication");
     assert!(!fixture.final_path("0.4.0").exists());
     assert_eq!(
-        fs::read(fixture.home.path.join("identities.json")).unwrap(),
+        fs::read(identity_path(&fixture.home.path, "0.4.0")).unwrap(),
         before
     );
 }

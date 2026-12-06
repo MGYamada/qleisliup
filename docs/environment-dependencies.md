@@ -8,9 +8,9 @@ owned by each consuming project. qleisliup manages authenticated Qleisli
 toolchains; it is not a general language environment or package resolver.
 
 This policy extends [Stage 5](implementation-plan.md#stage-5-cargo-free-end-user-distribution).
-The native manager supports local use of Qleisli 0.3.0 and qlirgo 0.2.0 with
-the matching Lean kernel. The released components passed local checks on macOS
-ARM64. Supported-host bundle acceptance and a jointly tested Python
+The native manager supports local use of Qleisli and qlirgo 0.3.1 and the
+previous Qleisli 0.3.0 and qlirgo 0.2.0 pair with their matching Lean kernels.
+Supported-host bundle acceptance and a jointly tested Python
 wheel/environment remain upstream delivery work. Production endpoints and
 trust remain unconfigured.
 
@@ -31,8 +31,8 @@ installation receipts establish mathematical correctness.
 
 Rust developers use rustup/Cargo outside installed tool operations. Record the
 exact release-build compiler, source commits, dependency locks, build commands,
-host, and runtime linkage with each candidate. Preserve MSRV and stable checks;
-the moving stable test job is not an exact release-build identity. Normal native
+host, and runtime linkage with each candidate. qleisliup builds and runs release
+CI on Rust 1.99.1 and verifies Rust 1.85.0 in a separate MSRV lane. Normal native
 operations must not invoke cargo, rustc, rustdoc, or rustup to repair a missing
 installation.
 

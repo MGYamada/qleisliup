@@ -34,7 +34,7 @@ Usage:
 Selectors: exact SemVer, stable (cached authenticated observation), or a local name.
 Selection: +selector > QLEISLIUP_TOOLCHAIN > nearest declaration > global default.
 which defaults to qleisli; qli is its alias. Inspection never runs a tool.
-Proxy names: qli, qleisli, qlirgo, qlinties, qlifmt, qlidoc, qargo, qlippy.
+Proxy names: qli, qleisli, qlirgo, qlinties, qlilint, qlifmt, qlidoc, qargo, qlippy.
 Proxies accept a leading +selector and exec the absolute selected tool offline.
 Links are local and unauthenticated; missing tools never fall back to PATH.
 qleisliup-init installs the manager and proxies; shell configuration is unchanged.
@@ -99,7 +99,7 @@ fn parse(mut args: &[OsString]) -> Result<Command> {
                 .ok_or_else(|| Error::usage("tool name must be UTF-8"))?;
             if !crate::toolchain::proxy_name(tool) {
                 return Err(Error::usage(
-                    "unknown tool; expected qli, qleisli, qlirgo, qlinties, qlifmt, qlidoc, qargo, or qlippy",
+                    "unknown tool; expected qli, qleisli, qlirgo, qlinties, qlilint, qlifmt, qlidoc, qargo, or qlippy",
                 ));
             }
             Ok(Command::Which(leading, tool.to_owned()))

@@ -17,8 +17,8 @@ use tough::Transport;
 use crate::distribution::{self, Client, Source};
 use crate::error::{Error, Result};
 use crate::identity::{ExactVersion, HOSTS, current_host};
-use crate::state::{ArtifactIdentity, Home, check_manager_identity, required_json};
-use crate::toolchain::{LEGACY_PROXIES, QLIRGO_PROXIES};
+use crate::state::{ArtifactIdentity, Home, IdentityKind, required_json};
+use crate::toolchain::{LEGACY_PROXIES, QLILINT_PROXY, QLIRGO_PROXIES};
 use crate::{files, state};
 
 const MANAGER_LIMIT: u64 = 128 * 1024 * 1024;
@@ -153,15 +153,17 @@ fn preflight(home: &Home, host: &str, mode: &Mode) -> Result<()> {
     if !HOSTS.contains(&host) {
         return Err(Error::operational("unsupported manager distribution host"));
     }
-    home.manager_identities()?;
     match mode {
-        Mode::Bootstrap => match fs::symlink_metadata(home.path.join("bin")) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(Error::file(&home.path.join("bin"), e)),
-            Ok(_) => Err(Error::operational(
-                "bootstrap requires an absent bin destination; existing commands are preserved; use the installed manager's self update",
-            )),
-        },
+        Mode::Bootstrap => {
+            home.ledger()?;
+            match fs::symlink_metadata(home.path.join("bin")) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(Error::file(&home.path.join("bin"), e)),
+                Ok(_) => Err(Error::operational(
+                    "bootstrap requires an absent bin destination; existing commands are preserved; use the installed manager's self update",
+                )),
+            }
+        }
         Mode::Update { running, version } => owned(home, host, running, version).map(|_| ()),
     }
 }
@@ -194,19 +196,22 @@ fn owned(
     if marker.host != host || !marker.authenticated {
         return Err(rejected());
     }
-    if !matches!(marker.schema, 1 | 2) {
+    if !matches!(marker.schema, 1..=3) {
         return Err(Error::file(
             &bin.join(MARKER),
             format!("unsupported schema {}", marker.schema),
         ));
     }
     check_proxies(&bin, &LEGACY_PROXIES)?;
-    if marker.schema == 2 {
+    if marker.schema >= 2 {
         check_proxies(&bin, &QLIRGO_PROXIES)?;
     }
+    if marker.schema == 3 {
+        check_proxies(&bin, &[QLILINT_PROXY])?;
+    }
     let identity = home
-        .manager_identities()?
-        .remove(&format!("{version}-{host}"))
+        .ledger()?
+        .get(IdentityKind::Manager, version, host)?
         .ok_or_else(rejected)?;
     let (sha256, size) = hash_executable(&path)?;
     if sha256 != identity.artifact_sha256 || size != identity.artifact_size {
@@ -302,13 +307,8 @@ async fn transaction<T: Transport + Clone + 'static>(
         artifact_sha256: target.sha256.clone(),
         artifact_size: target.size,
     };
-    identity.validate()?;
-    identity.bind_manager(&version, host)?;
-    check_manager_identity(
-        &home.manager_identities()?,
-        &format!("{version}-{host}"),
-        &identity,
-    )?;
+    let ledger = home.ledger()?;
+    ledger.check(IdentityKind::Manager, &version, host, &identity)?;
     boundary(Boundary::Manifest)?;
     if let Mode::Update {
         running,
@@ -339,7 +339,7 @@ async fn transaction<T: Transport + Clone + 'static>(
     if let Mode::Bootstrap = mode {
         make_proxies(&staged_bin)?;
         let marker = Ownership {
-            schema: 2,
+            schema: 3,
             host: host.into(),
             authenticated: true,
         };
@@ -348,7 +348,7 @@ async fn transaction<T: Transport + Clone + 'static>(
     }
     files::sync_directory(&staged_bin)?;
     boundary(Boundary::Verify)?;
-    home.remember_manager(&format!("{version}-{host}"), &identity)?;
+    ledger.remember(IdentityKind::Manager, &version, host, &identity)?;
     boundary(Boundary::Identity)?;
     // Revalidate after the potentially long refresh/download and before rename.
     preflight(home, host, mode)?;
@@ -373,7 +373,11 @@ async fn transaction<T: Transport + Clone + 'static>(
 
 #[cfg(unix)]
 fn make_proxies(bin: &Path) -> Result<()> {
-    for proxy in LEGACY_PROXIES.into_iter().chain(QLIRGO_PROXIES) {
+    for proxy in LEGACY_PROXIES
+        .into_iter()
+        .chain(QLIRGO_PROXIES)
+        .chain([QLILINT_PROXY])
+    {
         std::os::unix::fs::symlink("qleisliup", bin.join(proxy))
             .map_err(|e| Error::file(&bin.join(proxy), e))?;
     }
