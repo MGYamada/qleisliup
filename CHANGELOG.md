@@ -4,6 +4,8 @@ Product versions are independent of distribution and state schema versions.
 
 ## 0.1.7 - 2026-12-07
 
+- Update the locked `pin-project-lite` dependency to 0.2.19 after crates.io
+  yanked 0.2.17.
 - Update the README disclaimer to match qlirgo 0.3.1, replacing `qlinties`
   with `qlilint` in the list of tools. The `qlinties` proxy remains unchanged.
 - Update the Cargo package, both executables, and current documentation to 0.1.7.
