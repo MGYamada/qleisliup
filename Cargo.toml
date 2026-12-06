@@ -1,6 +1,6 @@
 [package]
 name = "qleisliup"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ publish = ["crates-io"]
 include = [
     "/Cargo.toml",
     "/Cargo.lock",
+    "/rust-toolchain.toml",
     "/README.md",
     "/CHANGELOG.md",
     "/LICENSE",

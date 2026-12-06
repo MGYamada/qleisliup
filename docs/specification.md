@@ -1,8 +1,8 @@
-# qleisliup 0.1.6 specification
+# qleisliup 0.1.7 specification
 
 ## Status and responsibility
 
-Development is temporarily suspended at version 0.1.6 while the maintainer
+Development is temporarily suspended at version 0.1.7 while the maintainer
 focuses on developing Qleisli itself.
 
 This is the adopted design contract for the first operational manager. **Stages
@@ -11,10 +11,11 @@ links, Unix proxies, TUF authentication, transactional installation/removal,
 bootstrap, and manager self-update.**
 Production distribution endpoints and the initial trusted root are unconfigured;
 new installs, bootstrap, and manager refreshes fail closed.
-Version 0.1.6 contains both executables in one source package for crates.io.
+Version 0.1.7 contains both executables in one source package for crates.io.
 Cargo installation does not create proxies or bootstrap ownership. Registry
 publication does not configure or authenticate production toolchain distribution.
-The toolchain format supports the Qleisli 0.3.0 and qlirgo 0.2.0 release pair.
+Schema 3 supports the Qleisli 0.3.1 and qlirgo 0.3.1 pair with `qlilint`.
+Schema 2 supports the Qleisli 0.3.0 and qlirgo 0.2.0 pair with `qlinties`.
 Upstream publishes these components separately. qleisliup distribution and
 production trust remain pending.
 
@@ -41,7 +42,8 @@ remaining native artifact and production trust work separately from implemented
 manager operations.
 
 Separate repositories and product versions permit a jointly tested distribution.
-Qlirgo 0.2.0 links the Qleisli 0.3.0 frontend and embedded stdlib. Nonempty
+Qlirgo 0.3.1 links the Qleisli 0.3.1 frontend and embedded stdlib. The previous
+qlirgo 0.2.0 pair links Qleisli 0.3.0. Nonempty
 checking uses the compatible native Qleisli kernel. The selected standalone
 compiler is a separate executable. The manager supplies the kernel path from
 the selected toolchain and leaves acceptance to Qleisli. Schema 1 continues to
@@ -90,8 +92,8 @@ private core, without a public Rust library. Cargo run defaults to qleisliup.
 Bootstrap accepts no arguments to install, or an isolated help/version flag.
 Its executable identity is selected by the Cargo binary name, so renaming it
 does not turn it into a manager/proxy.
-Invoking a symlink named `qli`, `qleisli`, `qlirgo`, `qlinties`, `qlifmt`,
-`qlidoc`, `qargo`, or `qlippy` dispatches that tool, including its help/version
+Invoking a symlink named `qli`, `qleisli`, `qlirgo`, `qlinties`, `qlilint`,
+`qlifmt`, `qlidoc`, `qargo`, or `qlippy` dispatches that tool, including its help/version
 flags, through the selected toolchain.
 
 Success is exit status 0; operational failures use 1; invalid CLI syntax and
@@ -159,8 +161,8 @@ the link. With no selection, ask for an explicit `default` operation.
 Process dispatch is implemented on the three supported Unix hosts.
 
 `qli` and `qleisli` map to the selected `bin/qleisli`. Schema 2 releases supply
-`qlirgo`, `qlinties`, `qlifmt`, and `qlidoc`. Schema 1 releases supply
-`qargo`, `qlippy`, `qlifmt`, and `qlidoc`. These names map to same-named files.
+`qlirgo`, `qlinties`, `qlifmt`, and `qlidoc`. Schema 3 supplies `qlilint` in place of `qlinties`.
+Schema 1 releases supply `qargo`, `qlippy`, `qlifmt`, and `qlidoc`. These names map to same-named files.
 Development proxy entry points are symlinks to the manager; dispatch recognizes
 the invoked name from argv[0], rather than the manager's canonical executable filename.
 Stage 4 bootstrap creates these entry points in the managed bin directory.
@@ -182,7 +184,7 @@ cannot be represented in Unix PATH and fails before execution. Signal masks and
 ignored dispositions follow execve inheritance; the selected tool's runtime
 installs its own handlers. No advisory mutation lock is acquired during dispatch.
 
-The proxy supplies a schema 2 toolchain's absolute native kernel path in
+The proxy supplies a schema 2 or 3 toolchain's absolute native kernel path in
 `QLEISLI_KERNEL` when the caller has left that variable unset. An explicit
 value is preserved. The proxy records its own injected value in
 `QLEISLIUP_DEFAULT_KERNEL`. A nested proxy treats a matching inherited value as
@@ -205,7 +207,7 @@ operation invokes Cargo or builds a toolchain.
 | --- | --- |
 | `install <version\|stable>` | Authenticate and install one release for the current host. May access the network; does not change the default. |
 | `uninstall <version>` | Remove that host's release; preserve its remembered identity and authentication metadata. Reject removal of the configured global default until another default is selected. |
-| `[+selector] sync` | Read the nearest repository declaration and install its exact release. Ignore CLI/environment selection overrides; no declaration is an error. An already installed valid release needs no network. |
+| `[+selector] sync` | Read the nearest repository declaration and install its exact release. Ignore CLI/environment selection overrides; no declaration is an error. An already installed valid release is revalidated under the home mutation lock and needs no network. |
 | `default <version\|stable>` | Select an installed exact release now. Reread stable from local authenticated state, validate the installation, and store its exact version under one home mutation lock; no network or implicit install. |
 | `list` | List installed releases and registered links in deterministic order, offline. |
 | `[+selector] show` | Inspect the active selection, its source, path, components, and authentication history, offline. |
@@ -279,14 +281,17 @@ proxy symlinks may live separately, such as in ignored build output.
 <home>/
   .mutation-lock
   bin/qleisliup
-  bin/{qli,qleisli,qlirgo,qlinties,qlifmt,qlidoc,qargo,qlippy} -> qleisliup
+  bin/{qli,qleisli,qlirgo,qlinties,qlilint,qlifmt,qlidoc,qargo,qlippy} -> qleisliup
   bin/.qleisliup-managed.json    immutable bootstrap ownership marker
   bin/.qleisliup-manager-*/      private update staging, when present
   .qleisliup-manager-*/          private bootstrap staging, when present
   settings.json
   links.json
   channels.json
-  identities.json
+  identities/
+    releases/<version-sha256>/record.json
+    managers/<version-sha256>/record.json
+  identities.json                legacy identity history, read-only
   metadata/official/
     current.json                atomic pointer to committed TUF state
     generations/state-*/        trusted root, roles, and last observed time
@@ -308,16 +313,22 @@ Local JSON state formats each carry independent `schema: 1`:
   `qleisliup-stable`: version, target name, and target SHA-256. Each version also
   serves as the remembered channel high-water mark. Observations have
   `authenticated: true` and are nested under the top-level `channels` map.
-- `identities.json` stores `releases`, keyed by `<version>-<host>`. Each value
-  contains `manifest_target`, `manifest_sha256`, `artifact_target`,
-  `artifact_sha256`, and `artifact_size`. Digests are 64 lowercase hexadecimal
-  characters; size is positive. Release targets are exactly
+- `identities/` stores one record per product kind and exact version. The key is
+  the lowercase SHA-256 of the canonical version string. A closed record has
+  `schema`, the exact `version`, and a `hosts` map keyed by supported host.
+  Each host entry carries the manifest and artifact targets, their lowercase
+  SHA-256 digests, and the positive artifact size. The release targets are
   `releases/<version>/manifest.json` and `releases/<version>/<host>.tar.zst`.
-  The optional `managers` map defaults to empty and uses the same identity fields,
-  keyed by `<manager-version>-<host>`, with targets
-  `qleisliup/<version>/manifest.json` and `qleisliup/<version>/<host>/qleisliup`.
-  A manager manifest digest also binds that version across hosts. Uninstall
-  preserves both release and manager observations.
+  Manager targets are `qleisliup/<version>/manifest.json` and
+  `qleisliup/<version>/<host>/qleisliup`.
+- A legacy `identities.json` file remains a bounded, read-only source of
+  history. It maps `<version>-<host>` to entries in `releases` and optionally
+  `managers`. Combine the matching legacy entries with the addressed record
+  and reject disagreements. All hosts for a version share one manifest digest.
+  Under the home lock, add a new host by atomically publishing its record with
+  all previously known hosts. History survives removal without scanning other
+  versions or growing the legacy file. Use a manager that supports the indexed
+  ledger for lifecycle writes once the home contains these records.
 
 Missing initial state means unset/empty state. Existing records require their
 defined fields (`settings.default` is an exact version or explicit null) and
@@ -343,7 +354,8 @@ State updates use an exclusive temporary file in the destination directory,
 sync the file, atomically replace the destination, and sync the directory.
 New home/directory entries and their parent inodes are also synced before relying
 on durable state stored below them. Identity/channel/link writers reject output above
-the metadata size limit before replacing the prior record.
+the metadata size limit before replacing the prior record. Identity lookups read
+only their addressed version record and the bounded legacy file.
 Pin writes the complete supported declaration with mode 0644; settings/links use 0600,
 subject to the process umask. Pin replaces comments/formatting rather than
 merging unsupported settings. A failure after rename but during directory sync
@@ -394,23 +406,25 @@ Example schema 2 release manifest for Qleisli 0.3.0 and qlirgo 0.2.0:
 }
 ```
 
-The schema 2 checker field records the actual Qleisli frontend linked into the
+The schema 2 and 3 checker field records the actual Qleisli frontend linked into the
 qlirgo tools. The kernel is an executable using Qleisli's native QIRF interface.
 The four bundled qlirgo tools share one product version. Schema 1 uses `qargo`
-and `qargo_checker_qleisli` in place of the schema 2 qlirgo fields.
+and `qargo_checker_qleisli` in place of the qlirgo fields. Schema 3 has the
+same fields as schema 2 and declares the `qlilint` inventory.
 
 The archive's `toolchain.json` carries the same schema and component identity
 fields as the release manifest, plus its exact `host`, excluding `artifacts`.
 Validation binds it to the requested version, selected host, release manifest,
-and authenticated artifact identity. Both schemas require `bin/qleisli`,
+and authenticated artifact identity. Every supported schema requires `bin/qleisli`,
 `bin/qlifmt`, `bin/qlidoc`, `toolchain.json`, `LICENSE`, and `NOTICE`. Schema 2
 also requires `bin/qlirgo`, `bin/qlinties`, and its declared native kernel.
+Schema 3 requires `bin/qlilint` in place of `bin/qlinties`.
 Schema 1 requires `bin/qargo` and `bin/qlippy` alongside the shared inventory.
 Every declared executable must be a regular file with execute permissions.
 The installer reads identities from the authenticated manifests.
 
 `std_kind` is `embedded` or `directory`; a directory bundle also requires `std/`.
-The same exact Qleisli/std version invariant applies to both. Schema 2 requires
+The same exact Qleisli/std version invariant applies to all three. Schemas 2 and 3 require
 `{"kind":"qleisli-kernel","path":"<relative file>"}`. Schema 1 supports embedded
 Rust or `{"kind":"external","protocol":<positive integer>,"path":"<relative file>"}`.
 Every declared verifier path must resolve to an executable regular file inside
@@ -557,7 +571,9 @@ toolchain contents, but cannot enforce immutability against the filesystem owner
 
 Install/sync that require a transaction, uninstall, bootstrap, and self-update
 reclaim abandoned private trees after acquiring the home mutation lock and before
-creating their own staging. The existing exact-install fast path, selection,
+creating their own staging. Exact-install reuse takes the home mutation lock and succeeds only after
+validation inside that lock. An uninstall that acquires the lock first can
+remove the release before reuse. The exact-install reuse path, selection,
 default/pin writes, local links, inspection, and proxy execution do not run tree cleanup.
 Metadata checkpoints also reclaim unreferenced generations after publishing the
 new durable pointer; the current transaction's work directory remains live.
@@ -578,7 +594,9 @@ exists, reserved generations are uncommitted and eligible for removal.
 
 Open directory components without following symlinks and delete relative to their
 file descriptors. Preflight each candidate tree before deleting its contents;
-reject unexpected symlinks, special files, and crossings to a different filesystem.
+reject unexpected symlinks, special files, and directory crossings to a different
+filesystem. Linux compares `statx` mount IDs when available, which also catches
+same-device bind mounts. macOS and Linux without mount IDs compare device IDs.
 Interrupted bootstrap trees may contain the canonical `bin` proxy symlinks,
 each targeting exactly `qleisliup`; unlink these links without following them.
 Any other link target fails cleanup. Scan at most 4,096 entries per parent and
@@ -615,7 +633,7 @@ state temporaries: authenticated bundle files may legitimately use those names.
 client and trust repository as the manager. It detects the supported host and
 resolves the independent authenticated manager stable channel. The production
 source remains unconfigured; there is no embedded fixture root or endpoint
-override. Bootstrap installs the manager and eight relative symlinks to `qleisliup`.
+override. Bootstrap installs the manager and nine relative symlinks to `qleisliup`.
 It installs no Qleisli toolchain and modifies no shell startup file. PATH setup
 is an explicit printed instruction to the user.
 
@@ -661,8 +679,8 @@ archive-provided installation hooks.
 
 For bootstrap, require an absent `<home>/bin`, including refusing an existing
 empty directory, symlink, or unrelated command layout. Stage the complete bin
-directory on the home filesystem with the manager, eight symlinks, and
-`.qleisliup-managed.json` containing `{"schema":2,"host":"<host>","authenticated":true}`.
+directory on the home filesystem with the manager, nine symlinks, and
+`.qleisliup-managed.json` containing `{"schema":3,"host":"<host>","authenticated":true}`.
 Sync the contents and persist the manager identity before an exclusive atomic
 rename of the directory. Sync the home directory afterward. A rejected transaction
 never publishes a partial bin. Existing home state, toolchains, pins, and defaults
@@ -680,7 +698,8 @@ atomically replaces only a bootstrap-owned `<home>/bin/qleisliup`. Require the
 running executable's canonical path to be that managed path, the real bin
 directory, a valid ownership marker for the current host, and all relative proxy
 links required by that marker. Schema 1 ownership requires the original six
-links. Schema 2 also requires `qlirgo` and `qlinties`. Canonicalize both compared
+links. Schema 2 also requires `qlirgo` and `qlinties`. Schema 3 adds `qlilint`.
+Canonicalize both compared
 paths so invocation through a
 symlink or filesystem case alias of the same executable remains valid. The
 managed destination itself must still be a regular file, not a symlink.

@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
 use crate::files;
-use crate::identity::{ExactVersion, release_directory, valid_link_name};
+use crate::identity::{ExactVersion, valid_link_name};
+
+mod ledger;
+pub(crate) use ledger::{IdentityKind, Ledger};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Home {
@@ -85,80 +88,19 @@ impl Home {
         Ok(links.links)
     }
 
-    pub(crate) fn identities(&self) -> Result<BTreeMap<String, ArtifactIdentity>> {
-        Ok(self.identity_record()?.releases)
-    }
-
-    fn identity_record(&self) -> Result<Identities> {
+    pub(crate) fn ledger(&self) -> Result<Ledger<'_>> {
         self.validate()?;
-        let path = self.path.join("identities.json");
-        let identities = read_json::<Identities>(&path)?.unwrap_or(Identities {
-            schema: 1,
-            releases: BTreeMap::new(),
-            managers: BTreeMap::new(),
-        });
-        schema(identities.schema, &path)?;
-        for (name, identity) in &identities.releases {
-            let (version, host) =
-                release_directory(name).map_err(|error| Error::file(&path, error))?;
-            identity
-                .validate()
-                .map_err(|error| Error::file(&path, error))?;
-            identity
-                .bind_release(&version, host)
-                .map_err(|error| Error::file(&path, error))?;
-        }
-        for (name, identity) in &identities.managers {
-            let (version, host) =
-                release_directory(name).map_err(|error| Error::file(&path, error))?;
-            identity
-                .validate()
-                .map_err(|error| Error::file(&path, error))?;
-            identity
-                .bind_manager(&version, host)
-                .map_err(|error| Error::file(&path, error))?;
-        }
-        Ok(identities)
+        Ledger::open(&self.path)
     }
 
-    pub(crate) fn remember(&self, name: &str, identity: &ArtifactIdentity) -> Result<()> {
-        let mut record = self.identity_record()?;
-        let (version, host) = release_directory(name)?;
-        identity.validate()?;
-        identity.bind_release(&version, host)?;
-        if record
-            .releases
-            .get(name)
-            .is_some_and(|known| known != identity)
-        {
-            return Err(Error::operational(
-                "release republication differs from the remembered identity",
-            ));
-        }
-        if record.releases.values().any(|known| {
-            known.manifest_target == identity.manifest_target
-                && known.manifest_sha256 != identity.manifest_sha256
-        }) {
-            return Err(Error::operational(
-                "release manifest republication differs from the remembered identity for another host",
-            ));
-        }
-        record.releases.insert(name.to_owned(), identity.clone());
-        self.save_record("identities.json", &record)
+    #[cfg(test)]
+    pub(crate) fn identities(&self) -> Result<BTreeMap<String, ArtifactIdentity>> {
+        self.ledger()?.snapshot(IdentityKind::Release)
     }
 
+    #[cfg(test)]
     pub(crate) fn manager_identities(&self) -> Result<BTreeMap<String, ArtifactIdentity>> {
-        Ok(self.identity_record()?.managers)
-    }
-
-    pub(crate) fn remember_manager(&self, name: &str, identity: &ArtifactIdentity) -> Result<()> {
-        let mut record = self.identity_record()?;
-        let (version, host) = release_directory(name)?;
-        identity.validate()?;
-        identity.bind_manager(&version, host)?;
-        check_manager_identity(&record.managers, name, identity)?;
-        record.managers.insert(name.to_owned(), identity.clone());
-        self.save_record("identities.json", &record)
+        self.ledger()?.snapshot(IdentityKind::Manager)
     }
 
     fn channels(&self) -> Result<Channels> {
@@ -280,15 +222,6 @@ struct Links {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Identities {
-    schema: u32,
-    releases: BTreeMap<String, ArtifactIdentity>,
-    #[serde(default)]
-    managers: BTreeMap<String, ArtifactIdentity>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct Channels {
     schema: u32,
     channels: BTreeMap<String, ChannelObservation>,
@@ -349,24 +282,6 @@ impl ArtifactIdentity {
         }
         Ok(())
     }
-}
-
-pub(crate) fn check_manager_identity(
-    known: &BTreeMap<String, ArtifactIdentity>,
-    name: &str,
-    identity: &ArtifactIdentity,
-) -> Result<()> {
-    if known.get(name).is_some_and(|old| old != identity)
-        || known.values().any(|old| {
-            old.manifest_target == identity.manifest_target
-                && old.manifest_sha256 != identity.manifest_sha256
-        })
-    {
-        return Err(Error::operational(
-            "manager republication differs from the remembered identity",
-        ));
-    }
-    Ok(())
 }
 
 pub(crate) fn sha256(value: &str) -> bool {

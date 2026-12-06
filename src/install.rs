@@ -10,7 +10,7 @@ use crate::distribution::{self, Client, Source};
 use crate::error::{Error, Result};
 use crate::files;
 use crate::identity::{ExactVersion, HOSTS, Selector};
-use crate::state::{ArtifactIdentity, DefaultValue, Home, required_json};
+use crate::state::{ArtifactIdentity, DefaultValue, Home, IdentityKind, required_json};
 use crate::toolchain::{Manifest, StdKind, Toolchain, Verifier, present_string};
 
 #[derive(Deserialize)]
@@ -60,10 +60,23 @@ pub(crate) enum Boundary {
 }
 
 pub(crate) fn install(home: &Home, selector: &Selector, host: &str) -> Result<ExactVersion> {
+    install_with(home, selector, host, || {})
+}
+
+fn install_with(
+    home: &Home,
+    selector: &Selector,
+    host: &str,
+    before_reuse_lock: impl FnOnce(),
+) -> Result<ExactVersion> {
     // An already installed exact selection is a strictly local operation.
     if let Selector::Release(version) = selector {
-        if existing(home, version, host)? {
-            return Ok(version.clone());
+        if present(&release_root(home, version, host))? {
+            before_reuse_lock();
+            let _lock = home.lock()?;
+            if existing(home, version, host)? {
+                return Ok(version.clone());
+            }
         }
     }
     let source = Source::official()?;
@@ -80,14 +93,14 @@ pub(crate) fn run<T: Transport + Clone + 'static>(
     if !HOSTS.contains(&host) {
         return Err(Error::operational("unsupported distribution host"));
     }
-    home.identities()?;
+    home.ledger()?;
     let _lock = home.lock()?;
-    crate::cleanup::stale(home, &_lock)?;
     if let Selector::Release(version) = selector {
         if existing(home, version, host)? {
             return Ok(version.clone());
         }
     }
+    crate::cleanup::stale(home, &_lock)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -153,25 +166,8 @@ async fn transaction<T: Transport + Clone + 'static>(
         artifact_sha256: target.sha256.clone(),
         artifact_size: target.size,
     };
-    identity.validate()?;
-    identity.bind_release(&version, host)?;
-    let mut identities = home.identities()?;
-    if identities
-        .get(&name)
-        .is_some_and(|known| *known != identity)
-    {
-        return Err(Error::operational(
-            "release republication differs from the remembered identity",
-        ));
-    }
-    if identities.values().any(|known| {
-        known.manifest_target == identity.manifest_target
-            && known.manifest_sha256 != identity.manifest_sha256
-    }) {
-        return Err(Error::operational(
-            "release manifest republication differs from a remembered identity for another host",
-        ));
-    }
+    let ledger = home.ledger()?;
+    ledger.check(IdentityKind::Release, &version, host, &identity)?;
     boundary(Boundary::Manifest)?;
     if existing(home, &version, host)? {
         return Ok(version);
@@ -190,11 +186,10 @@ async fn transaction<T: Transport + Clone + 'static>(
     }
     boundary(Boundary::Extract)?;
     expected.write_receipt(&root, &identity)?;
-    identities.insert(name.clone(), identity.clone());
-    Toolchain::release_at(&root, &version, host, &identities)?;
+    Toolchain::release_at(&root, &version, host, Some(&identity))?;
     archive::sync_tree(&root)?;
     boundary(Boundary::Receipt)?;
-    home.remember(&name, &identity)?;
+    ledger.remember(IdentityKind::Release, &version, host, &identity)?;
     boundary(Boundary::Identity)?;
     boundary(Boundary::Publish)?;
     publish(&root, &parent.join(&name))?;
@@ -239,19 +234,26 @@ impl Release {
     }
 }
 
-fn existing(home: &Home, version: &ExactVersion, host: &str) -> Result<bool> {
-    let path = home
-        .path
+fn release_root(home: &Home, version: &ExactVersion, host: &str) -> std::path::PathBuf {
+    home.path
         .join("toolchains")
-        .join(format!("{version}-{host}"));
-    match fs::symlink_metadata(&path) {
-        Ok(_) => {
-            Toolchain::release(home, version, host, &home.identities()?)?;
-            Ok(true)
-        }
+        .join(format!("{version}-{host}"))
+}
+
+fn present(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(Error::file(&path, e)),
+        Err(e) => Err(Error::file(path, e)),
     }
+}
+
+fn existing(home: &Home, version: &ExactVersion, host: &str) -> Result<bool> {
+    if !present(&release_root(home, version, host))? {
+        return Ok(false);
+    }
+    Toolchain::release(home, version, host, &home.ledger()?)?;
+    Ok(true)
 }
 
 #[cfg(unix)]
@@ -273,7 +275,7 @@ pub(crate) fn publish(_: &Path, _: &Path) -> Result<()> {
 }
 
 pub(crate) fn uninstall(home: &Home, version: &ExactVersion, host: &str) -> Result<()> {
-    home.identities()?;
+    home.ledger()?;
     let _lock = home.lock()?;
     crate::cleanup::stale(home, &_lock)?;
     if matches!(home.settings()?.default, DefaultValue::Version(value) if value == version.to_string())

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -6,17 +5,21 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::error::{Error, Result};
 use crate::files;
 use crate::identity::ExactVersion;
-use crate::state::{ArtifactIdentity, Home, read_json, relative_path, required_json};
+use crate::state::{
+    ArtifactIdentity, Home, IdentityKind, Ledger, read_json, relative_path, required_json,
+};
 
 pub(crate) const LEGACY_PROXIES: [&str; 6] =
     ["qli", "qleisli", "qargo", "qlippy", "qlifmt", "qlidoc"];
 pub(crate) const QLIRGO_PROXIES: [&str; 2] = ["qlirgo", "qlinties"];
+pub(crate) const QLILINT_PROXY: &str = "qlilint";
 const LEGACY_TOOLS: [&str; 5] = ["qleisli", "qargo", "qlippy", "qlifmt", "qlidoc"];
 const QLIRGO_TOOLS: [&str; 5] = ["qleisli", "qlirgo", "qlinties", "qlifmt", "qlidoc"];
+const QLILINT_TOOLS: [&str; 5] = ["qleisli", "qlirgo", QLILINT_PROXY, "qlifmt", "qlidoc"];
 pub(crate) const RECEIPT: &str = ".qleisliup-receipt.json";
 
 pub(crate) fn proxy_name(name: &str) -> bool {
-    LEGACY_PROXIES.contains(&name) || QLIRGO_PROXIES.contains(&name)
+    LEGACY_PROXIES.contains(&name) || QLIRGO_PROXIES.contains(&name) || name == QLILINT_PROXY
 }
 
 // A missing member can belong to the other schema. An explicit null is invalid.
@@ -84,8 +87,8 @@ impl Manifest {
             self.qlirgo_checker_qleisli.as_deref(),
         ) {
             (1, Some(version), Some(checker), None, None) => Ok(("qargo", version, checker)),
-            (2, None, None, Some(version), Some(checker)) => Ok(("qlirgo", version, checker)),
-            (1 | 2, ..) => Err(Error::operational(
+            (2 | 3, None, None, Some(version), Some(checker)) => Ok(("qlirgo", version, checker)),
+            (1..=3, ..) => Err(Error::operational(
                 "tool suite fields do not match the manifest schema",
             )),
             _ => Err(Error::operational(format!(
@@ -96,10 +99,10 @@ impl Manifest {
     }
 
     fn inventory(&self) -> &[&str] {
-        if self.schema == 2 {
-            &QLIRGO_TOOLS
-        } else {
-            &LEGACY_TOOLS
+        match self.schema {
+            2 => &QLIRGO_TOOLS,
+            3 => &QLILINT_TOOLS,
+            _ => &LEGACY_TOOLS,
         }
     }
 
@@ -121,7 +124,7 @@ impl Manifest {
                 ));
             }
         }
-        if matches!(self.verifier, Verifier::QleisliKernel { .. }) != (self.schema == 2) {
+        if matches!(self.verifier, Verifier::QleisliKernel { .. }) != matches!(self.schema, 2 | 3) {
             return Err(Error::file(
                 path,
                 "verifier kind does not match the manifest schema",
@@ -231,21 +234,21 @@ impl Toolchain {
         home: &Home,
         version: &ExactVersion,
         host: &str,
-        identities: &BTreeMap<String, ArtifactIdentity>,
+        ledger: &Ledger<'_>,
     ) -> Result<Self> {
         let name = format!("{version}-{host}");
         let root = home.path.join("toolchains").join(&name);
         files::managed_directory(&home.path.join("toolchains"))?;
-        Self::release_at(&root, version, host, identities)
+        let remembered = ledger.get(IdentityKind::Release, version, host)?;
+        Self::release_at(&root, version, host, remembered.as_ref())
     }
 
     pub(crate) fn release_at(
         root: &Path,
         version: &ExactVersion,
         host: &str,
-        identities: &BTreeMap<String, ArtifactIdentity>,
+        remembered: Option<&ArtifactIdentity>,
     ) -> Result<Self> {
-        let name = format!("{version}-{host}");
         files::managed_directory(root)?;
         let manifest_path = root.join("toolchain.json");
         let manifest: Manifest = required_json(&manifest_path)?;
@@ -282,7 +285,7 @@ impl Toolchain {
         identity
             .bind_release(version, host)
             .map_err(|error| Error::file(&receipt_path, error))?;
-        if identities.get(&name) != Some(&identity) {
+        if remembered != Some(&identity) {
             return Err(Error::file(
                 &receipt_path,
                 "receipt differs from the remembered release identity (or identity is missing)",

@@ -2,6 +2,21 @@
 
 Product versions are independent of distribution and state schema versions.
 
+## 0.1.7 - 2026-12-07
+
+- Update the README disclaimer to match qlirgo 0.3.1, replacing `qlinties`
+  with `qlilint` in the list of tools. The `qlinties` proxy remains unchanged.
+- Update the Cargo package, both executables, and current documentation to 0.1.7.
+- Pin Rust 1.99.1 for primary builds and CI, with a separate Rust 1.85.0 lane.
+  Add schema 3 toolchains and a `qlilint` proxy for Qleisli and qlirgo 0.3.1
+  (#21).
+- Preserve remembered release and manager history in bounded version records
+  while continuing to read the legacy ledger (#11).
+- Revalidate exact-install reuse inside the home mutation lock (#12).
+- Check Linux mount IDs during stale directory cleanup where available (#13).
+- Add `CLAUDE.md` alongside `AGENTS.md`. CI checks that the two files are
+  byte-for-byte identical and each fits within 100 lines and 6,000 UTF-8 bytes.
+
 ## 0.1.6 - 2026-11-23
 
 - Align the README disclaimer with qlirgo 0.2.0 by naming qlirgo and qlinties
