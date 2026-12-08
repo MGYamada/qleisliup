@@ -10,12 +10,14 @@ task. See the [implementation plan](implementation-plan.md).
 Cargo.toml is the product version source and restricts publication to crates.io.
 Its explicit include list contains both executable sources, Cargo.lock,
 the pinned rust-toolchain.toml, README,
-CHANGELOG, Apache-2.0 LICENSE, NOTICE, working guidelines, design/release docs,
+CHANGELOG, Apache-2.0 LICENSE, NOTICE, the security policy, working guidelines,
+design/release docs,
 integration tests, native fixture sources, CLI/runtime smoke scripts, and the
 reusable developer-tool guard with its negative checks. Cargo adds
 the normalized manifest, original manifest, and VCS information when available.
-CI configuration, build output, local manager state, and prebuilt binaries are
-not included. There is no public Rust library.
+CI configuration, the dependency audit configuration, the ownership check that
+needs sudo, build output, local manager state, and prebuilt binaries are not
+included. There is no public Rust library.
 
 Test sources generate isolated signing keys only when tests run. They do not
 provide production trust roots or a runtime endpoint override.
@@ -69,8 +71,10 @@ proxied checks and lint operations with developer tools trapped on PATH.
 
 Audit the exact Cargo.lock with a
 current RustSec database using `cargo audit`; resolve reported vulnerabilities
-before publication and record the auditor/database versions. Then inspect and
-verify the archive:
+before publication and record the auditor/database versions. Also dispatch the
+repository's dependency audit workflow for the release commit and confirm that
+it passes. It runs `cargo deny` with `deny.toml` and checks advisories, yanked
+versions, licenses, and sources. Then inspect and verify the archive:
 
 ```sh
 cargo package --list --frozen
@@ -130,14 +134,19 @@ list as final when the release is published.
 
 Create every release in this order:
 
-1. Create the release as a draft for the reviewed release commit.
-2. Attach every asset to the draft: the verified `.crate` archive and
+1. Create a signed tag for the reviewed release commit, verify it, and push
+   it.
+2. Create the release as a draft for that tag.
+3. Attach every asset to the draft: the verified `.crate` archive and
    `SHA256SUMS`.
-3. Check the draft. Its tag or target must name the release commit, and each
-   attached asset must be the local file that `SHA256SUMS` lists.
-4. Publish the draft.
+4. Check the draft. Its tag must name the release commit, and each attached
+   asset must be the local file that `SHA256SUMS` lists.
+5. Publish the draft.
 
 ```sh
+git tag -s v<version> -m "qleisliup v<version>" <release-commit>
+git tag -v v<version>
+git push origin v<version>
 gh release create v<version> --draft --verify-tag \
   --title "qleisliup v<version>" --notes-file <notes> \
   target/package/qleisliup-<version>.crate SHA256SUMS
@@ -145,8 +154,19 @@ gh release view v<version> --json tagName,targetCommitish,isDraft,assets
 gh release edit v<version> --draft=false
 ```
 
-`--verify-tag` stops when the tag is not on the remote yet. When the release is
-to create the tag instead, replace it with `--target <full-commit-SHA>`.
+Signing needs a GPG or SSH key that Git is configured to sign with
+(`user.signingkey`, and `gpg.format ssh` for an SSH key). GitHub marks the tag
+verified only when that key is registered on the maintainer's account as a
+signing key. `git tag -v` fails for an unsigned tag, and for an SSH signature
+it also fails until `gpg.ssh.allowedSignersFile` names the key. Tags up to
+0.1.7 are unsigned lightweight tags and stay as they are.
+
+Verify before pushing. The `protect-release-tags` ruleset refuses to update or
+delete a `v*` tag, so a pushed tag cannot be signed again or corrected.
+
+`--verify-tag` stops when the tag is not on the remote. Do not let the release
+create the tag with `--target`: a tag that GitHub creates for a release is
+lightweight and carries no signature.
 
 Never publish first and attach afterward. Correct a mistake found after
 publication with a new version. Do not delete the release to repair it: the

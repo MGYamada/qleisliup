@@ -20,6 +20,7 @@ include = [
     "/CHANGELOG.md",
     "/LICENSE",
     "/NOTICE",
+    "/SECURITY.md",
     "/AGENTS.md",
     "/src/**",
     "/tests/**",

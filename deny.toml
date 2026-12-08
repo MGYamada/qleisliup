@@ -1,0 +1,28 @@
+# cargo-deny configuration for the dependency audit workflow.
+# It covers every package in Cargo.lock, on every platform.
+
+[advisories]
+# A yanked version fails the audit, as a vulnerability does. Unmaintained and
+# unsound advisories keep the cargo-deny default and fail for direct
+# dependencies only. Ignore an advisory only with an ID and a stated reason.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Each license expression in the graph must be satisfiable from this list.
+# Adding an entry is a licensing decision, not a way to quiet the audit.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+
+[sources]
+# Dependencies come from crates.io only: no other registry and no Git source.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

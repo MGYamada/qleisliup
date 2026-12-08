@@ -1027,6 +1027,71 @@ against any real repository. Naming custodians, choosing the first-executable
 verification method, deciding on a revocation channel, staging acceptance, and
 independent review remain open decisions recorded in the plan.
 
+## Supply-chain follow-up, 2026-12-09
+
+This checkpoint completes the items that the security work of 2026-12-08 set
+aside: a dependency audit, a security policy, a Dependabot configuration,
+workflow hardening, and signed release tags. It also closes two checks that
+the earlier records left open.
+
+A preview of `Cargo.lock` against RustSec data, read through the OSV API, and
+against the crates.io index found three advisories published on 2026-12-06 for
+the pinned `serde_json` 1.0.145: RUSTSEC-2026-0649, RUSTSEC-2026-0650, and
+RUSTSEC-2026-0659. No Dependabot alert was open for them. The pin moves to
+1.0.157, which fixes all three. The lockfile drops `ryu` 1.0.23 and adds `zmij`
+1.0.23, which is MIT licensed and declares Rust 1.71. The locked 1.0.145 source
+compiles the `RawValue` paths of the first two advisories only under the
+`raw_value` feature, and the locked graph enables only `default` and `std`.
+qleisliup, tough, and olpc-cjson are the only crates that use `serde_json`
+here, and a search of their sources found no map with a boolean key, which the
+third advisory needs. After the update the same preview reported no advisory
+and no yanked version among the 215 registry packages.
+
+`deny.toml` and `.github/workflows/audit.yml` add the audit. It runs weekly, on
+each change to the dependency files, and on demand, and it is not a required
+check. It uses cargo-deny-action 2.1.5 by commit SHA, which runs cargo-deny
+0.22.2, and checks advisories, yanked versions, licenses, and sources.
+`.github/dependabot.yml` asks for monthly updates of the pinned Actions only.
+`SECURITY.md` directs reports to GitHub private vulnerability reporting, which
+was already enabled. The build job's checkout no longer persists the workflow
+token, and `scripts/check_ownership.sh` runs the owner rule in CI against real
+foreign and root ownership. The publishing guide now starts the release order
+with a signed tag, and the threat model gains the dependency and build-input
+adversary with three accepted risks.
+
+Checks performed on macOS ARM64: Rust 1.85.0, 1.99.1, and 1.100.1 each passed
+the locked build, 287 regular test executions, formatting, Clippy with warnings
+denied, the CLI smoke check, the release build, the runtime guard, and the
+Cargo-free check, and each compiled `serde_json` 1.0.157. Rust 1.99.1 verified
+the source package, which now holds 63 files. The `rust-objcopy` warning
+recorded on 2026-12-08 recurred on 1.99.1 and 1.100.1. The license expression
+of each of the 216 packages in `cargo metadata` is satisfiable from the six
+allowed licenses, and every dependency comes from crates.io.
+
+The owner rule was observed with real ownership on this host: `qleisliup list`
+and `show` rejected a mode-0755 directory owned by `daemon` with the ownership
+diagnostic and accepted a root-owned one. The new script was run against a
+stand-in manager and a stand-in `sudo`: it passed when the rule held and failed
+when every owner was accepted or when the home was written. The tag commands
+were rehearsed in a throwaway repository with a throwaway SSH key on Git
+2.56.1: `git tag -s` created a signed annotated tag, and `git tag -v` failed
+without an allowed-signers file, failed for an unsigned lightweight tag, and
+succeeded once the key was listed. The repository and the key were deleted.
+
+CodeQL default setup, which the record of 2026-12-08 had not observed under
+required SHA pinning, has since completed analyses of the Rust and workflow
+sources on `main` without error. Private vulnerability reporting, Dependabot
+alerts and security updates, and secret scanning with push protection were
+read back through the GitHub API as enabled.
+
+Not performed: cargo-deny was not run on this host, so the pull request's CI
+is its first run, and the preview above is a different tool. The ownership
+script has not run with real `sudo`; CI is the first place where a manager run
+as root meets a user-owned home. How Dependabot treats the new configuration
+file is unobserved. No signing key is configured, no tag was signed, and the
+release order remains unexercised. Linux x86_64 musl and macOS x86_64 are
+covered by CI only.
+
 ## Production prerequisites and release boundary
 
 Operational release readiness requires completion of Stages 1–4 and independent

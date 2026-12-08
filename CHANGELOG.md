@@ -36,6 +36,15 @@ Product versions are independent of distribution and state schema versions.
   `zmij`. The locked build does not enable the `raw_value` feature that the
   first two advisories concern. qleisliup, tough, and olpc-cjson, the only
   crates that use `serde_json` here, deserialize no map with a boolean key.
+- Add a dependency audit that runs `cargo deny` weekly and on each change to
+  the dependency files. It fails on RustSec advisories, yanked versions,
+  sources other than crates.io, and licenses outside an allow-list.
+- Add a security policy that directs reports to GitHub private vulnerability
+  reporting, and a Dependabot configuration for updates to the pinned GitHub
+  Actions.
+- Check the owner rule for managed directories in CI against real foreign and
+  root ownership, and stop leaving the workflow token in the build checkout.
+- Require a signed tag in the release order. Tags up to 0.1.7 stay unsigned.
 
 ## 0.1.7 - 2026-12-07
 
