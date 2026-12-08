@@ -996,3 +996,144 @@ root = "docs"
     }
     assert_eq!(fixture.requests.load(Ordering::Relaxed), requests);
 }
+
+#[test]
+fn candidates_that_change_during_the_probe_or_write_diagnostics_are_rejected() {
+    for (behavior, diagnostic) in [
+        ("rewrite", "changed after authentication"),
+        ("stderr", "failed or reported"),
+    ] {
+        let mut fixture = bootstrapped();
+        let before = contents(&fixture.home.path.join("bin"));
+        manager_release(&mut fixture, "0.2.0", native("0.2.0", behavior));
+        fixture.publish(2, FUTURE, FUTURE, true);
+        rejected(apply(&fixture, update_mode(&fixture, "0.1.0")), diagnostic);
+        assert_eq!(contents(&fixture.home.path.join("bin")), before);
+        assert_eq!(fixture.home.manager_identities().unwrap().len(), 1);
+
+        let mut fixture = Fixture::new();
+        manager_release(&mut fixture, "0.1.0", native("0.1.0", behavior));
+        fixture.publish(1, FUTURE, FUTURE, true);
+        rejected(apply(&fixture, Mode::Bootstrap), diagnostic);
+        assert!(!fixture.home.path.join("bin").exists());
+        assert!(fixture.home.manager_identities().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn bootstrap_refuses_an_empty_or_symlinked_bin_destination() {
+    for case in 0..3 {
+        let mut fixture = Fixture::new();
+        refresh(&mut fixture, "0.1.0", 1);
+        files::create_home(&fixture.home.path).unwrap();
+        let bin = fixture.home.path.join("bin");
+        let elsewhere = fixture._temp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        match case {
+            0 => fs::create_dir(&bin).unwrap(),
+            1 => symlink(&elsewhere, &bin).unwrap(),
+            _ => symlink("missing", &bin).unwrap(),
+        }
+        rejected(apply(&fixture, Mode::Bootstrap), "absent bin destination");
+        assert_eq!(fixture.requests.load(Ordering::Relaxed), 0);
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert!(!fixture.home.path.join("missing").exists());
+        let kind = fs::symlink_metadata(&bin).unwrap().file_type();
+        if case == 0 {
+            assert!(kind.is_dir());
+            assert_eq!(fs::read_dir(&bin).unwrap().count(), 0);
+        } else {
+            assert!(kind.is_symlink());
+        }
+    }
+}
+
+#[test]
+fn a_managed_executable_with_privileged_mode_bits_cannot_self_update() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut exercised = 0;
+    for mode in [0o4755, 0o2755, 0o1755] {
+        let fixture = bootstrapped();
+        let path = manager_path(&fixture);
+        // A host may refuse a bit or silently clear it for an unprivileged owner.
+        if fs::set_permissions(&path, fs::Permissions::from_mode(mode)).is_err()
+            || fs::metadata(&path).unwrap().permissions().mode() & 0o7000 == 0
+        {
+            continue;
+        }
+        exercised += 1;
+        let requests = fixture.requests.load(Ordering::Relaxed);
+        rejected(
+            apply(&fixture, update_mode(&fixture, "0.1.0")),
+            "no privileged permission bits",
+        );
+        assert_eq!(fixture.requests.load(Ordering::Relaxed), requests);
+    }
+    assert!(exercised > 0, "no privileged mode bit could be set here");
+}
+
+// Each record is signed by the delegated manager role, so only its content is
+// hostile. One bootstrapped home serves every case: a rejection changes nothing.
+#[test]
+fn hostile_signed_manager_manifests_and_channels_never_replace_the_manager() {
+    let mut fixture = bootstrapped();
+    let before = contents(&fixture.home.path.join("bin"));
+    let other = crate::identity::HOSTS
+        .iter()
+        .copied()
+        .find(|name| *name != host())
+        .unwrap();
+    for case in 0..15_u64 {
+        manager_release(&mut fixture, "0.2.0", native("0.2.0", "valid"));
+        let name = if case < 11 {
+            "qleisliup/0.2.0/manifest.json"
+        } else {
+            "channels/qleisliup-stable.json"
+        };
+        let mut record: Value = serde_json::from_slice(&fixture.contents[name]).unwrap();
+        match case {
+            0 => record["schema"] = json!(2),
+            1 => record["unexpected"] = json!(true),
+            2 => record["qleisliup"] = json!("0.2.0+build"),
+            3 => record["artifacts"][host()]["size"] = json!(0),
+            4 => record["artifacts"][host()]["sha256"] = json!("F".repeat(64)),
+            5 => record["artifacts"][host()]["extra"] = json!(1),
+            6 => {
+                record["artifacts"][host()]["target"] =
+                    json!(format!("qleisliup/0.2.0/{other}/../{}/qleisliup", host()));
+            }
+            // Another host's path, an unknown host, and this host's artifact
+            // offered only under another host's name.
+            7 => {
+                record["artifacts"][host()]["target"] =
+                    json!(format!("qleisliup/0.2.0/{other}/qleisliup"));
+            }
+            8 => record["artifacts"]["unknown-host"] = record["artifacts"][host()].clone(),
+            9 => {
+                let artifacts = record["artifacts"].as_object_mut().unwrap();
+                let artifact = artifacts.remove(host()).unwrap();
+                artifacts.insert(other.to_owned(), artifact);
+            }
+            10 => record["artifacts"] = json!([]),
+            11 => record["qleisliup"] = json!("0.2.0-rc.1"),
+            12 => record["qleisliup"] = json!("v0.2.0"),
+            13 => record["schema"] = json!(2),
+            14 => record["unexpected"] = json!(true),
+            _ => unreachable!(),
+        }
+        fixture
+            .contents
+            .insert(name.into(), serde_json::to_vec(&record).unwrap());
+        fixture.publish(2 + case, FUTURE, FUTURE, true);
+        assert!(
+            apply(&fixture, update_mode(&fixture, "0.1.0")).is_err(),
+            "accepted case {case}"
+        );
+        assert_eq!(contents(&fixture.home.path.join("bin")), before);
+        assert_eq!(fixture.home.manager_identities().unwrap().len(), 1);
+    }
+    // The honest release is still accepted afterwards.
+    refresh(&mut fixture, "0.2.0", 100);
+    let updated = apply(&fixture, update_mode(&fixture, "0.1.0")).unwrap();
+    assert_eq!(updated.to_string(), "0.2.0");
+}

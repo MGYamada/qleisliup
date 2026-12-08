@@ -9,6 +9,8 @@ mod identity;
 mod install;
 mod links;
 mod manager;
+#[cfg(test)]
+mod mutation;
 mod proxy;
 mod selection;
 mod state;

@@ -2,6 +2,19 @@
 
 Product versions are independent of distribution and state schema versions.
 
+## Unreleased
+
+- Add adversarial tests without changing manager behavior. They cover every tar
+  entry type and hostile names, modes, and sizes; the zstd window limit;
+  delegated-role namespaces, signed lengths, signature thresholds, and the
+  request, byte, file-count, and root-chain budgets; hostile signed manager
+  manifests and channels; candidates that rewrite themselves during the version
+  probe; and symlink, FIFO, socket, and directory substitution of the mutation
+  lock, state files, declarations, release trees, and tools.
+- Add deterministic fixed-seed mutation tests for archives, repository
+  declarations, state, identity, and manifest records, and version, selector,
+  and path parsers. They use an in-tree generator and add no dependency.
+
 ## 0.1.7 - 2026-12-07
 
 - Update the locked `pin-project-lite` dependency to 0.2.19 after crates.io

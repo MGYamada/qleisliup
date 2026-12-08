@@ -140,6 +140,54 @@ mod tests {
     }
 
     #[test]
+    fn mutated_text_is_rejected_or_is_exactly_its_own_canonical_identity() {
+        const SEEDS: [&str; 8] = [
+            "0.4.0",
+            "1.2.3-rc.1+build.5",
+            "stable",
+            "dev",
+            "local-test_1",
+            "0.4.0-aarch64-apple-darwin",
+            "1.0.0-rc.1+b-x86_64-apple-darwin",
+            "0.4.0-x86_64-unknown-linux-musl",
+        ];
+        let plain = |text: &str, extra: &[u8]| {
+            text.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
+        };
+        let mut generator = crate::mutation::Mutator::new(0x5eed_1de7);
+        let (mut versions, mut names, mut directories) = (0, 0, 0);
+        for _ in 0..100_000 {
+            let seed = SEEDS[generator.below(SEEDS.len())];
+            let Ok(text) = String::from_utf8(generator.mutated(seed.as_bytes(), 3)) else {
+                continue;
+            };
+            if let Ok(version) = ExactVersion::parse(&text) {
+                versions += 1;
+                assert_eq!(version.to_string(), text);
+                assert!(plain(&text, b".-+"), "{text:?}");
+            }
+            match Selector::parse(&text) {
+                Ok(Selector::Stable) => assert_eq!(text, "stable"),
+                Ok(Selector::Release(version)) => assert_eq!(version.to_string(), text),
+                Ok(Selector::Linked(name)) => {
+                    names += 1;
+                    assert_eq!(name, text);
+                    assert!(valid_link_name(&name) && plain(&name, b"_-"), "{name:?}");
+                    assert!(ExactVersion::parse(&name).is_err());
+                }
+                Err(_) => assert!(ExactVersion::parse(&text).is_err() && !valid_link_name(&text)),
+            }
+            if let Ok((version, host)) = release_directory(&text) {
+                directories += 1;
+                assert_eq!(format!("{version}-{host}"), text);
+                assert!(HOSTS.contains(&host));
+            }
+        }
+        assert!(versions > 0 && names > 0 && directories > 0);
+    }
+
+    #[test]
     fn linked_names_cannot_shadow_channels_or_paths() {
         for name in ["dev", "local-test_1"] {
             assert!(valid_link_name(name));

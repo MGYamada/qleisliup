@@ -352,3 +352,162 @@ fn validate_cached(path: &Path, bytes: &[u8]) -> Result<()> {
     };
     result.map_err(|e| Error::file(path, format!("corrupt persisted TUF metadata: {e}")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers every request with `chunks` blocks of `size` bytes.
+    #[derive(Clone, Debug)]
+    struct Blocks {
+        size: usize,
+        chunks: usize,
+    }
+
+    #[async_trait]
+    impl Transport for Blocks {
+        async fn fetch(&self, _: Url) -> std::result::Result<TransportStream, TransportError> {
+            let size = self.size;
+            Ok(Box::pin(
+                futures_util::stream::iter(0..self.chunks)
+                    .map(move |_| Ok(vec![0_u8; size].into())),
+            ))
+        }
+    }
+
+    fn bounded(size: usize, chunks: usize, metadata: bool) -> Bounded<Blocks> {
+        Bounded {
+            inner: Blocks { size, chunks },
+            metadata_phase: Arc::new(AtomicBool::new(metadata)),
+            bytes: Arc::default(),
+            requests: Arc::default(),
+        }
+    }
+
+    /// The bytes delivered by one request, or its first error.
+    fn fetched(transport: &Bounded<Blocks>) -> std::result::Result<u64, String> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let url = Url::parse("https://distribution.invalid/metadata").unwrap();
+                let mut stream = transport
+                    .fetch(url)
+                    .await
+                    .map_err(|error| format!("{error:?}"))?;
+                let mut total = 0;
+                while let Some(chunk) = stream.next().await {
+                    total += chunk.map_err(|error| format!("{error:?}"))?.len() as u64;
+                }
+                Ok(total)
+            })
+    }
+
+    const MIB: usize = SMALL_TARGET as usize;
+
+    #[test]
+    fn one_metadata_response_is_bounded_whatever_its_chunking() {
+        assert_eq!(fetched(&bounded(MIB, 1, true)), Ok(SMALL_TARGET));
+        assert_eq!(fetched(&bounded(MIB / 4, 4, true)), Ok(SMALL_TARGET));
+        for (size, chunks) in [(MIB + 1, 1), (MIB / 4, 5), (1, MIB + 1)] {
+            let error = fetched(&bounded(size, chunks, true)).unwrap_err();
+            assert!(error.contains("metadata byte limit exceeded"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_refresh_is_bounded_in_total_metadata_bytes_across_clones() {
+        let transport = bounded(MIB, 1, true);
+        for _ in 0..64 {
+            // tough clones its transport; the budget must not reset.
+            assert_eq!(fetched(&transport.clone()), Ok(SMALL_TARGET));
+        }
+        let error = fetched(&transport.clone()).unwrap_err();
+        assert!(error.contains("metadata byte limit exceeded"), "{error}");
+    }
+
+    #[test]
+    fn a_refresh_is_bounded_in_requests_including_target_reads() {
+        let transport = bounded(1, 1, true);
+        for request in 0..2048 {
+            if request == 1024 {
+                transport.metadata_phase.store(false, Ordering::Release);
+            }
+            assert_eq!(fetched(&transport.clone()), Ok(1));
+        }
+        let error = fetched(&transport).unwrap_err();
+        assert!(error.contains("request limit exceeded"), "{error}");
+    }
+
+    #[test]
+    fn target_reads_leave_the_metadata_byte_bounds() {
+        // Target lengths are bounded by their own authenticated metadata.
+        let transport = bounded(MIB, 3, false);
+        assert_eq!(fetched(&transport), Ok(3 * SMALL_TARGET));
+    }
+
+    const ROLE: &[u8] = br#"{"signed":{"_type":"targets","spec_version":"1.0.0","version":1,"expires":"2100-01-01T00:00:00Z","targets":{}},"signatures":[]}"#;
+
+    #[test]
+    fn a_persisted_store_is_bounded_in_file_count() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("source");
+        files::create_directory(&source).unwrap();
+        for index in 0..2048 {
+            fs::write(source.join(format!("{index}.role.json")), ROLE).unwrap();
+        }
+        let accepted = temporary.path().join("accepted");
+        files::create_directory(&accepted).unwrap();
+        copy_store(&source, &accepted).unwrap();
+        // Superseded delegated files are validated, then left behind.
+        assert_eq!(fs::read_dir(&accepted).unwrap().count(), 0);
+        fs::write(source.join("2048.role.json"), ROLE).unwrap();
+        let rejected = temporary.path().join("rejected");
+        files::create_directory(&rejected).unwrap();
+        let error = copy_store(&source, &rejected).unwrap_err().to_string();
+        assert!(error.contains("file count limit exceeded"), "{error}");
+    }
+
+    #[test]
+    fn a_persisted_store_is_bounded_in_bytes_and_rejects_foreign_entries() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("source");
+        files::create_directory(&source).unwrap();
+        // Trailing whitespace keeps each record valid at exactly 1 MiB.
+        let mut padded = ROLE.to_vec();
+        padded.resize(MIB, b' ');
+        for index in 0..64 {
+            fs::write(source.join(format!("{index}.role.json")), &padded).unwrap();
+        }
+        let destination = |name: &str| {
+            let path = temporary.path().join(name);
+            files::create_directory(&path).unwrap();
+            path
+        };
+        copy_store(&source, &destination("accepted")).unwrap();
+        fs::write(source.join("64.role.json"), ROLE).unwrap();
+        let error = copy_store(&source, &destination("oversized"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("byte limit exceeded"), "{error}");
+        fs::remove_file(source.join("64.role.json")).unwrap();
+
+        for (name, bytes) in [
+            ("notes.txt", ROLE),
+            ("1.role.json", b"{}".as_slice()),
+            ("root.json", ROLE),
+        ] {
+            let stray = source.join(name);
+            let previous = fs::read(&stray).ok();
+            fs::write(&stray, bytes).unwrap();
+            assert!(
+                copy_store(&source, &destination(&format!("stray-{name}"))).is_err(),
+                "accepted {name}"
+            );
+            match previous {
+                Some(previous) => fs::write(&stray, previous).unwrap(),
+                None => fs::remove_file(&stray).unwrap(),
+            }
+        }
+    }
+}

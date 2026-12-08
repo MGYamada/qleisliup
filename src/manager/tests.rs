@@ -55,3 +55,8 @@ fn rejected_version_probes_terminate_their_helpers() {
 fn successful_version_probes_also_terminate_their_helpers() {
     probe_with_helper("helper-valid", None);
 }
+
+#[test]
+fn the_manager_size_bound_matches_the_specification() {
+    assert_eq!(MANAGER_LIMIT, 128 << 20);
+}

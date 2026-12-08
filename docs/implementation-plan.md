@@ -858,6 +858,73 @@ source tree. The GitHub release records the final results, release commit,
 and published source asset checksum. Production distribution and trust
 configuration remain outside this release.
 
+## Adversarial test expansion, 2026-12-08
+
+This checkpoint adds tests only. Runtime sources, diagnostics, dependency
+versions, `Cargo.lock`, and state formats are unchanged, and the product
+version stays 0.1.7. No test found a defect in the manager.
+
+New table-driven cases give `archive::extract` hand-built tar headers: all 256
+entry type flags, unconfined and noncanonical names, privileged or malformed
+modes, inconsistent sizes, paths that repeat or change type, and zstd frames
+above the window limit. TUF fixtures cover delegated roles signing outside
+their namespace, a stream that continues past its signed length, out-of-range
+signed lengths, malformed signed channels and manager manifests, a rejected
+snapshot that must not be persisted, root chains of 21 and 1,026 updates, and
+a layout with separate role keys and a threshold of two. Transport and
+datastore budgets are exercised at their exact limits. Bootstrap and
+self-update cases add candidates that replace themselves during the version
+probe or write diagnostics, empty and symlinked `bin` destinations, and
+privileged mode bits on the managed executable.
+
+File and process cases replace the mutation lock, state files, declarations,
+the home, release trees, and tools with symlinks, FIFOs, sockets, and
+directories. Each FIFO case runs under a 20-second limit so that a blocking
+open fails the test; removing `O_NONBLOCK` from the bounded read was confirmed
+to fail that way and was then restored. Ancestor declarations are pinned to
+select only an installed exact release and to be named by `show` and by the
+missing-release diagnostic. An unset, empty, or relative `HOME` never becomes a
+manager home.
+
+Deterministic mutation tests use an in-tree xorshift64* generator with fixed
+seeds, no environment switch, and no new dependency. They cover archives (400
+header-level and 200 compressed-byte rounds), release manifests (50,000),
+repository declarations (50,000), versions, selectors, and release directory
+names (100,000), relative paths (100,000), generated staging names (50,000),
+linked manifests (20,000), the four home state files (4,000 each), indexed
+identity records (3,000 per kind), and installed receipts and manifests. Each
+asserts an invariant rather than a fixed outcome: no panic, nothing created
+outside the staging tree, no link or special file, and any accepted record
+still canonical and bound to its own version, host, and artifact.
+
+Checks ran against the locked graph on macOS ARM64:
+
+| Compiler | Debug build, both binaries | Tests | Formatting | Clippy, warnings denied | CLI smoke |
+| --- | --- | --- | --- | --- | --- |
+| Rust 1.85.0 | Passed | 279 passed | Passed | Passed | Passed |
+| Rust 1.99.1 | Passed | 279 passed | Passed | Passed | Passed |
+| Rust 1.100.1, rustup stable | Passed | 279 passed | Passed | Passed | Passed |
+
+There are 168 named cases: 114 shared unit cases executed by both binary
+harnesses, plus 54 integration cases. One unit case in each harness is the
+ignored upstream-pair qualification, and one integration case is Linux-only.
+The previous totals were 74 and 45. Each unit harness takes 47 to 57 seconds
+on this host, against about 45 before. Formatting includes both standalone
+native fixtures.
+
+Each toolchain was selected by placing its `bin` directory first in `PATH`.
+An earlier pass in this checkpoint used `rustup run`, which on this host still
+resolved Homebrew's Rust 1.100.1 compiler and Clippy; those results are not
+counted. `git diff --check`, an unchanged `Cargo.lock`, and identical
+`AGENTS.md` and `CLAUDE.md` were confirmed.
+
+Release builds, restricted-PATH runtime checks, package verification, and a
+dependency audit were not rerun for this tests-only change. Linux x86_64 musl
+and macOS x86_64 are checked by CI, not locally; the new cases create FIFOs
+with the host `mkfifo` command. Coverage-guided fuzzing, fault injection below
+the filesystem API, and independent security review remain separate work.
+Production endpoints and trust remain unconfigured.
+
 ## Production prerequisites and release boundary
 
 Operational release readiness requires completion of Stages 1–4 and independent

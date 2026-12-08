@@ -750,3 +750,405 @@ fn concurrent_defaults_and_pins_leave_complete_valid_files_and_release_the_lock(
         }));
     }
 }
+
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    let status = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+// A blocking open of a special file would hang the manager; fail the test instead.
+#[cfg(unix)]
+fn prompt(mut command: Command) -> Output {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the manager blocked on a special file");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+fn is_fifo(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    fs::symlink_metadata(path).unwrap().file_type().is_fifo()
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_declarations_and_state_files_fail_promptly_and_are_preserved() {
+    let fixture = Fixture::new();
+    let root = fixture.release("0.4.0");
+    let rejected = |args: &[&str], path: &Path| {
+        let output = prompt(fixture.command(args));
+        failed(&output, 1, path.to_str().unwrap());
+        assert!(
+            stderr(&output).contains("regular file"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(is_fifo(path));
+    };
+
+    // The nearest declaration, then one in an ancestor directory.
+    for declaration in [fixture.project.join(PIN), fixture.root.join(PIN)] {
+        fifo(&declaration);
+        for args in [&["show"][..], &["which"], &["pin", "0.4.0"]] {
+            if args[0] == "pin" && declaration.parent() != Some(&fixture.project) {
+                continue;
+            }
+            rejected(args, &declaration);
+        }
+        // Higher-precedence selectors never open the declaration.
+        passed(&prompt(fixture.command(&["+0.4.0", "show"])));
+        fs::remove_file(&declaration).unwrap();
+    }
+
+    let settings = fixture.home.join("settings.json");
+    fifo(&settings);
+    for args in [&["show"][..], &["list"], &["default", "0.4.0"]] {
+        rejected(args, &settings);
+    }
+    fs::remove_file(&settings).unwrap();
+
+    let links = fixture.home.join("links.json");
+    fifo(&links);
+    for args in [&["+dev", "show"][..], &["list"]] {
+        rejected(args, &links);
+    }
+    fs::remove_file(&links).unwrap();
+
+    for name in ["toolchain.json", ".qleisliup-receipt.json"] {
+        let record = root.join(name);
+        let saved = fs::read(&record).unwrap();
+        fs::remove_file(&record).unwrap();
+        fifo(&record);
+        rejected(&["+0.4.0", "show"], &record);
+        fs::remove_file(&record).unwrap();
+        fs::write(&record, saved).unwrap();
+    }
+
+    let identities = fixture.home.join("identities.json");
+    let saved = fs::read(&identities).unwrap();
+    fs::remove_file(&identities).unwrap();
+    fifo(&identities);
+    rejected(&["+0.4.0", "show"], &identities);
+    fs::remove_file(&identities).unwrap();
+    fs::write(&identities, saved).unwrap();
+
+    passed(&fixture.run(&["+0.4.0", "show"]));
+    assert!(!fixture.root.join("executed").exists());
+    assert!(!fixture.home.join(".mutation-lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_or_special_mutation_lock_stops_every_state_change() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    fixture.release("0.4.0");
+    let lock = fixture.home.join(".mutation-lock");
+    let outside = fixture.root.join("outside");
+    fs::write(&outside, "untouched").unwrap();
+    let missing = fixture.root.join("missing");
+
+    for attack in 0..4 {
+        match attack {
+            0 => symlink(&outside, &lock).unwrap(),
+            1 => symlink(&missing, &lock).unwrap(),
+            2 => fifo(&lock),
+            _ => fs::create_dir(&lock).unwrap(),
+        }
+        for args in [&["default", "0.4.0"][..], &["pin", "0.4.0"]] {
+            let output = prompt(fixture.command(args));
+            failed(&output, 1, ".mutation-lock");
+        }
+        // Inspection never takes the lock.
+        passed(&prompt(fixture.command(&["+0.4.0", "show"])));
+        assert!(!fixture.home.join("settings.json").exists());
+        assert!(!fixture.project.join(PIN).exists());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        assert!(fs::symlink_metadata(&missing).is_err());
+        if attack == 3 {
+            fs::remove_dir(&lock).unwrap();
+        } else {
+            fs::remove_file(&lock).unwrap();
+        }
+    }
+    passed(&fixture.run(&["default", "0.4.0"]));
+    assert!(fs::symlink_metadata(&lock).unwrap().is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_home_or_release_tree_is_never_trusted() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let root = fixture.release("0.4.0");
+    passed(&fixture.run(&["+0.4.0", "show"]));
+    let unreal = |output: &Output| failed(output, 1, "expected a real directory, not a symlink");
+
+    // The final home component must be real.
+    let alias = fixture.root.join("alias");
+    symlink(&fixture.home, &alias).unwrap();
+    let before = fs::read_dir(&fixture.home).unwrap().count();
+    for args in [
+        &["+0.4.0", "show"][..],
+        &["list"],
+        &["show"],
+        &["default", "0.4.0"],
+        &["pin", "0.4.0"],
+    ] {
+        unreal(
+            &fixture
+                .command(args)
+                .env("QLEISLIUP_HOME", &alias)
+                .output()
+                .unwrap(),
+        );
+    }
+    assert_eq!(fs::read_dir(&fixture.home).unwrap().count(), before);
+    assert!(!fixture.project.join(PIN).exists());
+    fs::remove_file(&alias).unwrap();
+
+    // Ancestors of an explicitly chosen home are the user's to arrange.
+    let ancestor = fixture.root.join("ancestor");
+    symlink(&fixture.root, &ancestor).unwrap();
+    let output = fixture
+        .command(&["+0.4.0", "show"])
+        .env("QLEISLIUP_HOME", ancestor.join("manager"))
+        .output()
+        .unwrap();
+    passed(&output);
+    assert!(stdout(&output).contains(&format!("path: {}\n", root.display())));
+
+    // Neither a release, its bin directory, nor the release store may be a link.
+    let moved = fixture.root.join("moved");
+    for target in [
+        root.join("bin"),
+        root.clone(),
+        fixture.home.join("toolchains"),
+    ] {
+        fs::rename(&target, &moved).unwrap();
+        symlink(&moved, &target).unwrap();
+        for args in [&["+0.4.0", "show"][..], &["+0.4.0", "which"], &["list"]] {
+            unreal(&fixture.run(args));
+        }
+        unreal(&fixture.run(&["default", "0.4.0"]));
+        fs::remove_file(&target).unwrap();
+        fs::rename(&moved, &target).unwrap();
+    }
+    passed(&fixture.run(&["+0.4.0", "show"]));
+    assert!(!fixture.home.join("settings.json").exists());
+    assert!(!fixture.root.join("executed").exists());
+}
+
+#[test]
+fn an_unset_empty_or_relative_user_home_never_becomes_a_manager_home() {
+    let fixture = Fixture::new();
+    let without = |args: &[&str]| {
+        let mut command = fixture.command(args);
+        command.env_remove("QLEISLIUP_HOME").env_remove("HOME");
+        command
+    };
+    for args in [
+        &["list"][..],
+        &["show"],
+        &["default", "0.4.0"],
+        &["pin", "0.4.0"],
+    ] {
+        failed(
+            &without(args).output().unwrap(),
+            1,
+            "HOME is unset; set an absolute QLEISLIUP_HOME",
+        );
+        for value in ["", "relative", "./relative"] {
+            failed(
+                &without(args).env("HOME", value).output().unwrap(),
+                1,
+                "absolute path",
+            );
+        }
+    }
+    passed(&without(&["--help"]).output().unwrap());
+    passed(&without(&["--version"]).output().unwrap());
+    assert!(!fixture.project.join(PIN).exists());
+    assert!(!fixture.project.join(".qleisliup").exists());
+    assert!(!fixture.project.join("relative").exists());
+    // The fallback is exactly HOME/.qleisliup.
+    let user = fixture.root.join("user");
+    let output = without(&["list"]).env("HOME", &user).output().unwrap();
+    passed(&output);
+    assert!(!user.exists());
+}
+
+#[test]
+fn an_ancestor_declaration_selects_only_an_installed_exact_release_and_is_named() {
+    let fixture = Fixture::new();
+    let older = fixture.release("0.3.0");
+    fixture.release("0.4.0");
+    fixture.settings("0.4.0");
+    let dev = fixture.link_record("dev");
+    let nested = fixture.project.join("deeply/nested");
+    fs::create_dir_all(&nested).unwrap();
+    let ancestor = fixture.root.join(PIN);
+    let declare = |version: &str| {
+        fs::write(&ancestor, format!("[toolchain]\nversion = \"{version}\"\n")).unwrap();
+    };
+    let state = || {
+        (
+            fs::read(fixture.home.join("settings.json")).unwrap(),
+            fs::read(fixture.home.join("links.json")).unwrap(),
+            fs::read(fixture.home.join("identities.json")).unwrap(),
+        )
+    };
+    let before = state();
+    let from = |directory: &Path, args: &[&str]| {
+        fixture
+            .command(args)
+            .current_dir(directory)
+            .output()
+            .unwrap()
+    };
+
+    // An ancestor outranks the global default and may select an older installed
+    // release; the report names the declaration that did so.
+    declare("0.3.0");
+    for directory in [&fixture.project, &nested] {
+        let output = from(directory, &["show"]);
+        passed(&output);
+        let text = stdout(&output);
+        assert!(text.contains("name: 0.3.0\n"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "source: repository declaration ({})\n",
+                ancestor.display()
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("path: {}\n", older.display())),
+            "{text}"
+        );
+    }
+
+    // A release that is not installed is never fetched or substituted.
+    declare("9.9.9");
+    let output = from(&nested, &["show"]);
+    failed(
+        &output,
+        1,
+        "Qleisli toolchain 9.9.9 is required but not installed",
+    );
+    assert!(stderr(&output).contains(&format!(
+        "selected by: repository declaration ({})",
+        ancestor.display()
+    )));
+    assert!(stderr(&output).contains("run: qleisliup sync"));
+    assert!(!fixture.home.join("toolchains/.transactions").exists());
+
+    // Nothing but an exact version is a declaration: not a link name, a channel,
+    // a range, a path, or a release directory name.
+    for version in [
+        "dev",
+        "stable",
+        "latest",
+        "^0.4",
+        "0.4",
+        "=0.4.0",
+        "v0.4.0",
+        " 0.4.0",
+        "0.4.0 ",
+        "0.4.0\\n",
+        "+0.4.0",
+        "../0.4.0",
+        "0.4.0/../0.3.0",
+        "/0.4.0",
+        &format!("0.4.0-{}", host()),
+        &dev.display().to_string(),
+        "",
+    ] {
+        declare(version);
+        let output = from(&nested, &["show"]);
+        failed(&output, 1, ancestor.to_str().unwrap());
+        failed(&from(&nested, &["which"]), 1, ancestor.to_str().unwrap());
+    }
+
+    // The nearest declaration decides; a malformed one is never skipped in
+    // favour of a farther declaration or the default.
+    declare("0.3.0");
+    let nearest = fixture.project.join(PIN);
+    fixture.pin("0.4.0");
+    let output = from(&nested, &["show"]);
+    passed(&output);
+    assert!(stdout(&output).contains(&format!(
+        "source: repository declaration ({})\n",
+        nearest.display()
+    )));
+    fs::write(&nearest, "[toolchain]\n").unwrap();
+    failed(&from(&nested, &["show"]), 1, nearest.to_str().unwrap());
+    fs::write(&nearest, "").unwrap();
+    failed(&from(&nested, &["show"]), 1, nearest.to_str().unwrap());
+
+    assert_eq!(state(), before);
+    assert!(!fixture.home.join(".mutation-lock").exists());
+    assert!(!fixture.root.join("executed").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_declaration_on_the_search_path_is_an_error_not_a_selection() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    fixture.release("0.4.0");
+    fixture.settings("0.4.0");
+    let nested = fixture.project.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let valid = fixture.root.join("valid.toml");
+    fs::write(&valid, "[toolchain]\nversion = \"0.4.0\"\n").unwrap();
+    for (declaration, target) in [
+        (fixture.project.join(PIN), valid.clone()),
+        (fixture.root.join(PIN), valid.clone()),
+        (fixture.project.join(PIN), fixture.root.join("missing.toml")),
+        (
+            fixture.project.join(PIN),
+            fixture.home.join("settings.json"),
+        ),
+    ] {
+        symlink(&target, &declaration).unwrap();
+        for args in [&["show"][..], &["which"]] {
+            let output = fixture.command(args).current_dir(&nested).output().unwrap();
+            failed(&output, 1, declaration.to_str().unwrap());
+        }
+        fs::remove_file(&declaration).unwrap();
+    }
+    // A declaration that is a directory is likewise an error.
+    fs::create_dir(fixture.project.join(PIN)).unwrap();
+    let output = fixture
+        .command(&["show"])
+        .current_dir(&nested)
+        .output()
+        .unwrap();
+    failed(&output, 1, "regular file");
+    fs::remove_dir(fixture.project.join(PIN)).unwrap();
+    passed(
+        &fixture
+            .command(&["show"])
+            .current_dir(&nested)
+            .output()
+            .unwrap(),
+    );
+    assert!(!fixture.root.join("executed").exists());
+}

@@ -1033,3 +1033,190 @@ fn non_utf8_link_paths_are_rejected_before_state_creation() {
     );
     assert!(!fixture.home.exists());
 }
+
+fn fifo(path: &Path) {
+    let status = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+// A blocking open of a special file would hang the proxy; fail the test instead.
+fn prompt(mut command: Command) -> Output {
+    use std::time::{Duration, Instant};
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the proxy blocked on a special file");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn special_file_tools_are_rejected_before_execution() {
+    let fixture = Fixture::new();
+    let release = fixture.release("0.4.0");
+    let build = fixture.build("build", true);
+    fixture.link("dev", &build);
+    for (selector, tool, proxy) in [
+        ("+0.4.0", release.join("bin/qleisli"), "qli"),
+        ("+0.4.0", release.join("bin/qargo"), "qargo"),
+        ("+dev", build.join("bin/qleisli"), "qli"),
+        ("+dev", build.join("bin/qargo"), "qargo"),
+    ] {
+        for kind in 0..3 {
+            fs::remove_file(&tool).unwrap();
+            let _listener;
+            match kind {
+                0 => fifo(&tool),
+                1 => {
+                    // Socket addresses are short; bind beside the root, then move.
+                    let socket = fixture.root.join("s");
+                    _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+                    fs::rename(&socket, &tool).unwrap();
+                }
+                _ => fs::create_dir(&tool).unwrap(),
+            }
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+            let mut command = fixture.proxy(proxy);
+            command.arg(selector);
+            failed(&prompt(command), 1, "expected a regular file");
+            if kind == 2 {
+                fs::remove_dir(&tool).unwrap();
+            } else {
+                fs::remove_file(&tool).unwrap();
+            }
+            fs::copy(native(), &tool).unwrap();
+        }
+        let mut command = fixture.proxy(proxy);
+        command.arg(selector);
+        passed(&prompt(command));
+    }
+}
+
+#[test]
+fn an_ancestor_declaration_makes_a_proxy_run_only_an_installed_exact_release() {
+    let fixture = Fixture::new();
+    let older = fixture.release("0.3.0");
+    fixture.release("0.4.0");
+    write_json(
+        &fixture.home.join("settings.json"),
+        &json!({"schema":1,"default":"0.4.0"}),
+    );
+    let build = fixture.build("build", true);
+    fixture.link("dev", &build);
+    let nested = fixture.project.join("deeply/nested");
+    fs::create_dir_all(&nested).unwrap();
+    let ancestor = fixture.root.join("qleisli-toolchain.toml");
+    let declare = |version: &str| {
+        fs::write(&ancestor, format!("[toolchain]\nversion = \"{version}\"\n")).unwrap();
+    };
+    let run = || {
+        let mut command = fixture.proxy("qli");
+        command.current_dir(&nested);
+        prompt(command)
+    };
+    // Registering the link above already created the mutation lock.
+    let state = || {
+        let mut names: Vec<_> = fs::read_dir(&fixture.home)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        (
+            names,
+            fs::read(fixture.home.join("settings.json")).unwrap(),
+            fs::read(fixture.home.join("links.json")).unwrap(),
+            fs::read(fixture.home.join("identities.json")).unwrap(),
+        )
+    };
+    let before = state();
+
+    // Without a declaration the proxy runs the default.
+    let output = run();
+    passed(&output);
+    field(&output, "QLEISLIUP_TOOLCHAIN", OsStr::new("0.4.0"));
+
+    // An ancestor can choose an older release that the user installed.
+    declare("0.3.0");
+    let output = run();
+    passed(&output);
+    field(&output, "QLEISLIUP_TOOLCHAIN", OsStr::new("0.3.0"));
+    field(&output, "argv0", older.join("bin/qleisli").as_os_str());
+
+    // It cannot choose anything else: the proxy stops and names the file.
+    for version in [
+        "9.9.9".to_owned(),
+        "dev".to_owned(),
+        "stable".to_owned(),
+        "^0.3".to_owned(),
+        "../0.3.0".to_owned(),
+        build.display().to_string(),
+        build.join("bin/qleisli").display().to_string(),
+    ] {
+        declare(&version);
+        failed(&run(), 1, ancestor.to_str().unwrap());
+    }
+    declare("9.9.9");
+    failed(&run(), 1, "run: qleisliup sync");
+
+    // A FIFO or link in place of the declaration stops the proxy at once.
+    fs::remove_file(&ancestor).unwrap();
+    fifo(&ancestor);
+    failed(&run(), 1, ancestor.to_str().unwrap());
+    fs::remove_file(&ancestor).unwrap();
+    let valid = fixture.root.join("valid.toml");
+    fs::write(&valid, "[toolchain]\nversion = \"0.3.0\"\n").unwrap();
+    symlink(&valid, &ancestor).unwrap();
+    failed(&run(), 1, ancestor.to_str().unwrap());
+
+    assert_eq!(state(), before);
+    assert!(!fixture.home.join("toolchains/.transactions").exists());
+}
+
+#[test]
+fn proxies_refuse_to_run_without_a_usable_manager_home() {
+    let fixture = Fixture::new();
+    fixture.release("0.4.0");
+    let without = || {
+        let mut command = fixture.proxy("qli");
+        command
+            .arg("+0.4.0")
+            .env_remove("QLEISLIUP_HOME")
+            .env_remove("HOME");
+        command
+    };
+    failed(
+        &without().output().unwrap(),
+        1,
+        "HOME is unset; set an absolute QLEISLIUP_HOME",
+    );
+    for value in ["", "relative"] {
+        failed(
+            &without().env("HOME", value).output().unwrap(),
+            1,
+            "absolute path",
+        );
+    }
+    let alias = fixture.root.join("alias");
+    symlink(&fixture.home, &alias).unwrap();
+    failed(
+        &without().env("QLEISLIUP_HOME", &alias).output().unwrap(),
+        1,
+        "expected a real directory, not a symlink",
+    );
+    passed(
+        &without()
+            .env("QLEISLIUP_HOME", &fixture.home)
+            .output()
+            .unwrap(),
+    );
+}

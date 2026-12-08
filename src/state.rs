@@ -328,3 +328,156 @@ pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 pub(crate) fn required_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     read_json(path)?.ok_or_else(|| Error::file(path, "required metadata is missing"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::HOSTS;
+    use crate::mutation::Mutator;
+
+    #[test]
+    fn accepted_relative_paths_stay_below_their_base() {
+        const SEEDS: [&str; 10] = [
+            "releases/0.4.0/manifest.json",
+            "lib/verifier",
+            "a/../b",
+            "/absolute",
+            "a//b",
+            "./a",
+            "a/./b",
+            "..",
+            "a\\b",
+            "",
+        ];
+        let mut generator = Mutator::new(0x5eed_9a70);
+        let mut accepted = 0;
+        for _ in 0..100_000 {
+            let seed = SEEDS[generator.below(SEEDS.len())];
+            let Ok(text) = String::from_utf8(generator.mutated(seed.as_bytes(), 3)) else {
+                continue;
+            };
+            let Ok(path) = relative_path(&text) else {
+                continue;
+            };
+            accepted += 1;
+            assert!(!text.is_empty() && !text.contains('\\') && !text.starts_with('/'));
+            let joined = Path::new("/base").join(path);
+            assert!(joined.starts_with("/base"), "{text:?}");
+            assert!(
+                joined.components().skip(1).all(|component| matches!(
+                    component,
+                    std::path::Component::Normal(name) if name != ".."
+                )),
+                "{text:?}"
+            );
+        }
+        assert!(accepted > 0);
+        for digest in ["", "A", &"A".repeat(64), &"g".repeat(64), &"a".repeat(65)] {
+            assert!(!sha256(digest), "{digest:?}");
+        }
+        assert!(sha256(&"0a".repeat(32)));
+    }
+
+    // The owner can damage these files. Damage must fail closed or still be a
+    // complete, valid record; it must never become a partly trusted state.
+    #[test]
+    fn mutated_state_files_fail_closed_or_remain_valid_records() {
+        let temporary = tempfile::tempdir().unwrap();
+        let home = Home {
+            path: temporary.path().to_owned(),
+        };
+        let version = ExactVersion::parse("0.4.0").unwrap();
+        let digest = "a".repeat(64);
+        let identity = format!(
+            r#"{{"manifest_target":"releases/0.4.0/manifest.json","manifest_sha256":"{digest}","artifact_target":"releases/0.4.0/{}.tar.zst","artifact_sha256":"{digest}","artifact_size":42}}"#,
+            HOSTS[0]
+        );
+        let records = [
+            (
+                "settings.json",
+                r#"{"schema":1,"default":"0.4.0"}"#.to_owned(),
+            ),
+            (
+                "links.json",
+                r#"{"schema":1,"links":{"dev":"/opt/qleisli/dev"}}"#.to_owned(),
+            ),
+            (
+                "channels.json",
+                format!(
+                    r#"{{"schema":1,"channels":{{"stable":{{"version":"0.4.0","target":"channels/stable.json","sha256":"{digest}","authenticated":true}}}}}}"#
+                ),
+            ),
+            (
+                "identities.json",
+                format!(
+                    r#"{{"schema":1,"releases":{{"0.4.0-{}":{identity}}},"managers":{{}}}}"#,
+                    HOSTS[0]
+                ),
+            ),
+        ];
+        for (name, text) in &records {
+            std::fs::write(home.path.join(name), text).unwrap();
+        }
+        assert!(
+            matches!(home.settings().unwrap().default, DefaultValue::Version(v) if v == "0.4.0")
+        );
+        assert_eq!(home.links().unwrap().len(), 1);
+        assert_eq!(home.stable().unwrap(), version);
+        let remembered = home
+            .ledger()
+            .unwrap()
+            .get(IdentityKind::Release, &version, HOSTS[0])
+            .unwrap()
+            .unwrap();
+
+        let mut generator = Mutator::new(0x5eed_57a7);
+        let mut accepted = [0; 4];
+        for _ in 0..4_000 {
+            for (index, (name, text)) in records.iter().enumerate() {
+                std::fs::write(home.path.join(name), generator.mutated(text.as_bytes(), 3))
+                    .unwrap();
+                match index {
+                    0 => {
+                        if let Ok(settings) = home.settings() {
+                            accepted[index] += 1;
+                            assert_eq!(settings.schema, 1);
+                            if let DefaultValue::Version(value) = settings.default {
+                                assert_eq!(ExactVersion::parse(&value).unwrap().to_string(), value);
+                            }
+                        }
+                    }
+                    1 => {
+                        if let Ok(links) = home.links() {
+                            accepted[index] += 1;
+                            for (name, path) in links {
+                                assert!(valid_link_name(&name) && path.is_absolute());
+                            }
+                        }
+                    }
+                    2 => {
+                        if let Ok(stable) = home.stable() {
+                            accepted[index] += 1;
+                            ExactVersion::channel(&stable.to_string()).unwrap();
+                        }
+                    }
+                    _ => {
+                        let Ok(ledger) = home.ledger() else { continue };
+                        accepted[index] += 1;
+                        for host in HOSTS {
+                            // A surviving entry is still bound to its own name.
+                            if let Ok(Some(found)) =
+                                ledger.get(IdentityKind::Release, &version, host)
+                            {
+                                found.validate().unwrap();
+                                found.bind_release(&version, host).unwrap();
+                                assert_eq!(host, HOSTS[0]);
+                                assert_eq!(found.artifact_target, remembered.artifact_target);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(accepted.iter().all(|count| *count > 0), "{accepted:?}");
+    }
+}
