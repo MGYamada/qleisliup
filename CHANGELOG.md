@@ -24,6 +24,10 @@ Product versions are independent of distribution and state schema versions.
   generation.
 - Enable arithmetic overflow checks in release builds, so an overflow stops the
   manager instead of wrapping silently.
+- Add a threat model that maps each adversary and attack class to its defense
+  and to the tests that hold it in place, and a production trust plan with the
+  activation gate, a proposed role layout, a client checklist, and the options
+  for verifying the first executable. Neither configures production trust.
 
 ## 0.1.7 - 2026-12-07
 
