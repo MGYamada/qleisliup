@@ -45,6 +45,22 @@ fn main() {
         "noise" => println!("{}", "x".repeat(4096)),
         "exit" => std::process::exit(17),
         "version" => println!("qleisliup 9.9.9"),
+        "stderr" => {
+            eprintln!("warning: unexpected diagnostic");
+            println!("qleisliup {version}");
+        }
+        "rewrite" => {
+            // Replace this executable by rename: writing a running image in
+            // place can fail, while a rename over its name always applies.
+            use std::os::unix::fs::PermissionsExt;
+            let mut bytes = std::fs::read(&executable).unwrap();
+            bytes.push(0);
+            let replacement = directory.join("rewritten");
+            std::fs::write(&replacement, bytes).unwrap();
+            std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&replacement, &executable).unwrap();
+            println!("qleisliup {version}");
+        }
         _ => println!("qleisliup {version}"),
     }
 }

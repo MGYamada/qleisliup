@@ -397,4 +397,52 @@ mod tests {
         assert!(ledger.get(kind, &version, host).is_err());
         assert!(ledger.get(kind, &other, host).unwrap().is_none());
     }
+
+    // The owner can damage a record. A damaged record must fail closed or still
+    // bind every surviving entry to the version and host it is stored under.
+    #[test]
+    fn mutated_version_records_fail_closed_or_stay_bound_to_their_version_and_host() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = crate::state::Home {
+            path: temp.path().to_owned(),
+        };
+        let _lock = home.lock().unwrap();
+        let ledger = home.ledger().unwrap();
+        let version = ExactVersion::parse("0.4.0").unwrap();
+        let mut generator = crate::mutation::Mutator::new(0x5eed_1ed6);
+        for kind in [IdentityKind::Release, IdentityKind::Manager] {
+            for host in &HOSTS[..2] {
+                ledger
+                    .remember(kind, &version, host, &identity(kind, &version, host))
+                    .unwrap();
+            }
+            let path = ledger.directory(kind, &version).join("record.json");
+            let original = fs::read(&path).unwrap();
+            let (mut accepted, mut rejected) = (0, 0);
+            for _ in 0..3_000 {
+                fs::write(&path, generator.mutated(&original, 3)).unwrap();
+                for host in HOSTS {
+                    match ledger.get(kind, &version, host) {
+                        Ok(Some(found)) => {
+                            accepted += 1;
+                            kind.validate(&version, host, &found).unwrap();
+                        }
+                        Ok(None) => accepted += 1,
+                        Err(_) => rejected += 1,
+                    }
+                }
+                // A record stored under one version never answers for another.
+                let other = ExactVersion::parse("0.4.1").unwrap();
+                assert!(matches!(ledger.get(kind, &other, HOSTS[0]), Ok(None)));
+            }
+            assert!(accepted > 0 && rejected > 0, "{accepted} {rejected}");
+            fs::write(&path, &original).unwrap();
+            for host in &HOSTS[..2] {
+                assert_eq!(
+                    ledger.get(kind, &version, host).unwrap(),
+                    Some(identity(kind, &version, host))
+                );
+            }
+        }
+    }
 }

@@ -406,3 +406,75 @@ fn validate_external(root: &Path, manifest: &Manifest, linked: bool) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::HOSTS;
+    use crate::mutation::Mutator;
+    use std::os::unix::fs::PermissionsExt;
+
+    // A linked manifest is local and unauthenticated, and is parsed on every
+    // proxy dispatch through that link.
+    #[test]
+    fn mutated_linked_manifests_never_name_a_tool_outside_their_toolchain() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap().join("linked");
+        for tool in ["bin/qleisli", "lib/verifier", "libexec/qleisli-kernel"] {
+            let path = root.join(tool);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::create_dir(root.join("std")).unwrap();
+        let host = HOSTS[0];
+        let commits = format!(
+            r#""compiler_commit":"{}","verifier_commit":"{}","host":"{host}""#,
+            "a".repeat(40),
+            "b".repeat(64)
+        );
+        let seeds = [
+            format!(
+                r#"{{"schema":1,"qleisli":"0.3.0","std":"0.3.0","std_kind":"embedded","qargo":"0.2.1","qargo_checker_qleisli":"0.3.0","verifier":{{"kind":"embedded-rust"}},{commits}}}"#
+            ),
+            format!(
+                r#"{{"schema":1,"qleisli":"0.3.0","std":"0.3.0","std_kind":"directory","qargo":"0.2.1","qargo_checker_qleisli":"0.3.0","verifier":{{"kind":"external","protocol":1,"path":"lib/verifier"}},{commits}}}"#
+            ),
+            format!(
+                r#"{{"schema":3,"qleisli":"0.3.1","std":"0.3.1","std_kind":"embedded","qlirgo":"0.3.1","qlirgo_checker_qleisli":"0.3.1","verifier":{{"kind":"qleisli-kernel","path":"libexec/qleisli-kernel"}},{commits}}}"#
+            ),
+        ];
+        let manifest = root.join("toolchain.json");
+        for seed in &seeds {
+            std::fs::write(&manifest, seed).unwrap();
+            let toolchain = Toolchain::linked("dev", &root, host).unwrap();
+            assert!(toolchain.manifest.is_some());
+        }
+        let mut generator = Mutator::new(0x5eed_70c1);
+        let mut accepted = 0;
+        for _ in 0..20_000 {
+            let seed = &seeds[generator.below(seeds.len())];
+            std::fs::write(&manifest, generator.mutated(seed.as_bytes(), 3)).unwrap();
+            let Ok(toolchain) = Toolchain::linked("dev", &root, host) else {
+                continue;
+            };
+            accepted += 1;
+            assert_eq!(toolchain.root, root);
+            let manifest = toolchain.manifest.as_ref().unwrap();
+            assert_eq!(manifest.host, host);
+            let (_, version, checker) = manifest.suite().unwrap();
+            for value in [&manifest.qleisli, &manifest.std, version, checker] {
+                assert_eq!(ExactVersion::parse(value).unwrap().to_string(), *value);
+            }
+            if let Some(path) = manifest.verifier.path() {
+                let resolved = root.join(path).canonicalize().unwrap();
+                assert!(
+                    resolved.starts_with(&root) && resolved.is_file(),
+                    "{path:?}"
+                );
+            }
+            crate::selection::show(&toolchain, &crate::selection::Source::CommandLine).unwrap();
+        }
+        assert!(accepted > 0);
+    }
+}
