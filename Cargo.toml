@@ -65,3 +65,7 @@ path = "src/init.rs"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[profile.release]
+# Arithmetic overflow panics instead of wrapping silently.
+overflow-checks = true

@@ -679,6 +679,7 @@ fn late_manager_stream_errors_do_not_execute_or_publish_the_target() {
         metadata: source.metadata,
         targets: source.targets,
         transport: LateManagerFailure,
+        deadlines: source.deadlines,
     };
     rejected(
         lifecycle::run(
@@ -708,6 +709,7 @@ fn interrupted_manager_child() {
         metadata: Url::from_directory_path(base.join("metadata")).unwrap(),
         targets: Url::from_directory_path(base.join("targets")).unwrap(),
         transport: FilesystemTransport,
+        deadlines: distribution::Deadlines::default(),
     };
     lifecycle::run(
         &home,

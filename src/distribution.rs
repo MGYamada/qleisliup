@@ -6,6 +6,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -40,6 +41,46 @@ pub(crate) struct Source<T> {
     pub(crate) metadata: Url,
     pub(crate) targets: Url,
     pub(crate) transport: T,
+    pub(crate) deadlines: Deadlines,
+}
+
+// The byte and request budgets bound how much a server can make the client
+// read. These bound how long it can take, so a stalled or trickling server
+// cannot hold the home mutation lock indefinitely.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Deadlines {
+    /// The whole metadata refresh.
+    pub(crate) refresh: Duration,
+    /// One target read, before the allowance for its signed length.
+    pub(crate) target: Duration,
+    /// The slowest average target rate allowed, in bytes per second.
+    pub(crate) rate: u64,
+}
+
+impl Default for Deadlines {
+    fn default() -> Self {
+        Self {
+            refresh: Duration::from_secs(120),
+            target: Duration::from_secs(60),
+            rate: 32 * 1024,
+        }
+    }
+}
+
+impl Deadlines {
+    fn for_target(&self, size: u64) -> Duration {
+        self.target
+            .saturating_add(Duration::from_secs(size / self.rate.max(1)))
+    }
+}
+
+fn seconds(duration: Duration) -> String {
+    let whole = duration.as_secs();
+    if duration.subsec_nanos() == 0 {
+        format!("{whole}-second")
+    } else {
+        format!("{:.3}-second", duration.as_secs_f64())
+    }
 }
 
 impl Source<tough::DefaultTransport> {
@@ -122,6 +163,7 @@ pub(crate) struct Client {
     repository: Repository,
     work: TempDir,
     state: PathBuf,
+    deadlines: Deadlines,
 }
 
 impl Client {
@@ -157,7 +199,7 @@ impl Client {
             bytes: Arc::default(),
             requests: Arc::default(),
         };
-        let loaded = RepositoryLoader::new(&root, source.metadata, source.targets)
+        let loading = RepositoryLoader::new(&root, source.metadata, source.targets)
             .datastore(work.path())
             .transport(transport)
             .limits(tough::Limits {
@@ -168,8 +210,18 @@ impl Client {
                 max_root_updates: 1024,
             })
             .expiration_enforcement(tough::ExpirationEnforcement::Safe)
-            .load()
-            .await;
+            .load();
+        let deadlines = source.deadlines;
+        // tough writes its datastore without atomic replacement, and a write it
+        // already handed to a blocking thread outlives the cancelled refresh.
+        // Publish nothing from an expired refresh: the last committed
+        // generation stays current and the private working copy is discarded.
+        let Ok(loaded) = tokio::time::timeout(deadlines.refresh, loading).await else {
+            return Err(Error::operational(format!(
+                "TUF refresh exceeded its {} deadline; no metadata from it was accepted",
+                seconds(deadlines.refresh)
+            )));
+        };
         metadata_phase.store(false, Ordering::Release);
         checkpoint(&state, work.path())?;
         let repository =
@@ -178,6 +230,7 @@ impl Client {
             repository,
             work,
             state,
+            deadlines,
         })
     }
 
@@ -203,7 +256,17 @@ impl Client {
     }
 
     pub(crate) async fn download(&self, info: &TargetInfo, destination: &Path) -> Result<()> {
-        let result = self.download_inner(info, destination).await;
+        let deadline = self.deadlines.for_target(info.size);
+        // As in `load`, an expired read publishes nothing from the working copy.
+        let Ok(result) =
+            tokio::time::timeout(deadline, self.download_inner(info, destination)).await
+        else {
+            return Err(Error::operational(format!(
+                "target {:?} exceeded its {} download deadline",
+                info.name,
+                seconds(deadline)
+            )));
+        };
         // Preserve tough's last-observed time without mutating a committed generation.
         checkpoint(&self.state, self.work.path())?;
         result
@@ -404,6 +467,27 @@ mod tests {
     }
 
     const MIB: usize = SMALL_TARGET as usize;
+
+    #[test]
+    fn deadlines_match_the_specification_and_scale_with_the_signed_length() {
+        let deadlines = Deadlines::default();
+        assert_eq!(deadlines.refresh, Duration::from_secs(120));
+        assert_eq!(deadlines.for_target(0), Duration::from_secs(60));
+        assert_eq!(deadlines.for_target(32 * 1024 - 1), Duration::from_secs(60));
+        assert_eq!(deadlines.for_target(SMALL_TARGET), Duration::from_secs(92));
+        assert_eq!(
+            deadlines.for_target(ARCHIVE_TARGET),
+            Duration::from_secs(60 + 16_384)
+        );
+        // Neither a zero rate nor an extreme length divides by zero or overflows.
+        let extreme = Deadlines {
+            rate: 0,
+            ..deadlines
+        };
+        assert_eq!(extreme.for_target(u64::MAX), Duration::MAX);
+        assert_eq!(seconds(Duration::from_secs(120)), "120-second");
+        assert_eq!(seconds(Duration::from_millis(300)), "0.300-second");
+    }
 
     #[test]
     fn one_metadata_response_is_bounded_whatever_its_chunking() {

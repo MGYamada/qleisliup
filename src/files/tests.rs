@@ -328,3 +328,44 @@ fn generated_names_are_exactly_a_prefix_and_six_ascii_alphanumerics() {
         assert!(!generated_name(name, b"install-"), "{name:?}");
     }
 }
+
+#[test]
+fn managed_directories_must_be_owned_by_the_effective_user_or_root() {
+    use std::os::unix::fs::MetadataExt;
+    assert!(owner_trusted(501, 501) && owner_trusted(0, 501) && owner_trusted(0, 0));
+    assert!(!owner_trusted(502, 501) && !owner_trusted(501, 0) && !owner_trusted(u32::MAX, 501));
+
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().join("home");
+    create_home(&home).unwrap();
+    let owner = fs::metadata(&home).unwrap().uid();
+    let file = open_directory(&home).unwrap();
+    check_owned_directory(&file, &home, owner).unwrap();
+    // Every directory is acceptable to root's own tests; skip the foreign cases there.
+    if owner != 0 {
+        // Another unprivileged user, and root itself, must not trust this directory.
+        for effective in [owner.wrapping_add(1), 0] {
+            let error = check_owned_directory(&file, &home, effective)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("repair its ownership"), "{error}");
+            assert!(error.contains(&format!("user ID {owner},")), "{error}");
+        }
+    }
+    // Correct ownership does not excuse shared write permission.
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o770)).unwrap();
+    let error = check_owned_directory(&file, &home, owner)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("repair its permissions"), "{error}");
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // The process-level check applies the effective user, and accepts a
+    // directory that root owns and others cannot write.
+    managed_directory(&home).unwrap();
+    let system = Path::new("/usr");
+    let metadata = fs::symlink_metadata(system).unwrap();
+    assert!(metadata.is_dir() && metadata.uid() == 0);
+    assert_eq!(metadata.permissions().mode() & 0o022, 0);
+    managed_directory(system).unwrap();
+}
