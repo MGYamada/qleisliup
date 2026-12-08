@@ -117,6 +117,7 @@ impl Fixture {
             transport: Counting {
                 requests: self.requests.clone(),
             },
+            deadlines: distribution::Deadlines::default(),
         }
     }
     fn install(&self, selector: &str) -> Result<ExactVersion> {
@@ -1296,6 +1297,7 @@ fn interrupted_install_child() {
         metadata: Url::from_directory_path(base.join("metadata")).unwrap(),
         targets: Url::from_directory_path(base.join("targets")).unwrap(),
         transport: FilesystemTransport,
+        deadlines: distribution::Deadlines::default(),
     };
     run(
         &home,
@@ -1420,6 +1422,7 @@ fn a_transport_error_after_all_target_bytes_prevents_extraction_and_publication(
         metadata: source.metadata,
         targets: source.targets,
         transport: LateFailure,
+        deadlines: source.deadlines,
     };
     rejected(
         run(

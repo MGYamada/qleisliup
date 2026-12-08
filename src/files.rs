@@ -159,7 +159,15 @@ pub(crate) fn managed_directory(path: &Path) -> Result<()> {
 
 #[cfg(unix)]
 pub(crate) fn check_managed_directory(file: &File, path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    check_owned_directory(file, path, rustix::process::geteuid().as_raw())
+}
+
+// Mode bits say who else may write a directory, not who controls it: its owner
+// can repopulate it or change its mode at any time. Trust only a directory
+// that the user running the manager, or root, owns.
+#[cfg(unix)]
+fn check_owned_directory(file: &File, path: &Path, effective: u32) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let metadata = file.metadata().map_err(|e| Error::file(path, e))?;
     if !metadata.is_dir() || metadata.permissions().mode() & 0o022 != 0 {
         return Err(Error::file(
@@ -167,7 +175,21 @@ pub(crate) fn check_managed_directory(file: &File, path: &Path) -> Result<()> {
             "managed directory must be real and must not be group- or world-writable; repair its permissions before retrying",
         ));
     }
+    let owner = metadata.uid();
+    if !owner_trusted(owner, effective) {
+        return Err(Error::file(
+            path,
+            format!(
+                "managed directory is owned by user ID {owner}, not by the current user ID {effective} or root; run as its owner or repair its ownership before retrying"
+            ),
+        ));
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+fn owner_trusted(owner: u32, effective: u32) -> bool {
+    owner == effective || owner == 0
 }
 
 pub(crate) fn regular(path: &Path, executable: bool) -> Result<()> {

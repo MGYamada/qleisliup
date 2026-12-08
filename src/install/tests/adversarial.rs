@@ -491,6 +491,7 @@ fn a_target_stream_beyond_its_signed_length_is_abandoned_at_once() {
         transport: Surplus {
             chunks: chunks.clone(),
         },
+        deadlines: source.deadlines,
     };
     let result = run(
         &fixture.home,
@@ -775,4 +776,126 @@ fn semantic_changes_to_installed_records_are_detected() {
         assert_eq!(found, expected);
     }
     assert!(accepted > 0);
+}
+
+/// Serves the fixture until a matching request arrives, then stops making
+/// progress: either the response never starts, or its body never ends.
+#[derive(Clone, Debug)]
+struct Stalling {
+    suffix: &'static str,
+    body: bool,
+    stalled: Arc<AtomicU64>,
+}
+#[async_trait::async_trait]
+impl Transport for Stalling {
+    async fn fetch(&self, url: Url) -> std::result::Result<TransportStream, TransportError> {
+        if !url.path().ends_with(self.suffix) {
+            return FilesystemTransport.fetch(url).await;
+        }
+        self.stalled.fetch_add(1, Ordering::Relaxed);
+        if !self.body {
+            return std::future::pending().await;
+        }
+        let stream = FilesystemTransport.fetch(url).await?;
+        Ok(Box::pin(
+            stream.take(1).chain(futures_util::stream::pending()),
+        ))
+    }
+}
+
+/// Install on another thread, so that a missing deadline fails the test
+/// instead of hanging it. Returns how many requests stalled.
+fn stalled_install(
+    fixture: &Fixture,
+    version: &str,
+    (suffix, body): (&'static str, bool),
+    deadlines: distribution::Deadlines,
+) -> (Result<ExactVersion>, u64) {
+    let stalled = Arc::new(AtomicU64::new(0));
+    let source = fixture.source();
+    let source = Source {
+        root: source.root,
+        metadata: source.metadata,
+        targets: source.targets,
+        transport: Stalling {
+            suffix,
+            body,
+            stalled: stalled.clone(),
+        },
+        deadlines,
+    };
+    let home = fixture.home.clone();
+    let selector = Selector::parse(version).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(run(&home, &selector, HOST, source, &|_| Ok(()))));
+    let result = receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the installation ignored its deadline");
+    (result, stalled.load(Ordering::Relaxed))
+}
+
+#[test]
+fn a_stalled_refresh_ends_at_its_deadline_and_publishes_no_metadata() {
+    let mut fixture = Fixture::new();
+    fixture.install("0.4.0").unwrap();
+    let generation = fixture.current();
+    let committed = fs::read(generation.join("timestamp.json")).unwrap();
+    fixture.bundle("0.5.0", None);
+    fixture.publish(2, FUTURE, FUTURE, true);
+    let deadlines = distribution::Deadlines {
+        refresh: std::time::Duration::from_millis(300),
+        ..Default::default()
+    };
+    let state = fixture.home.path.join("metadata/official");
+    // A request that never answers, bodies that never end, and a stall after
+    // tough has already written newer authenticated metadata to its datastore.
+    for case in [
+        ("timestamp.json", false),
+        ("timestamp.json", true),
+        ("2.snapshot.json", true),
+        ("2.releases.json", false),
+    ] {
+        let (result, stalled) = stalled_install(&fixture, "0.5.0", case, deadlines);
+        rejected(result, "TUF refresh exceeded its 0.300-second deadline");
+        assert_eq!(stalled, 1, "{case:?}");
+        // Nothing from the abandoned refresh became trusted state.
+        assert_eq!(fixture.current(), generation, "{case:?}");
+        assert_eq!(
+            fs::read(generation.join("timestamp.json")).unwrap(),
+            committed
+        );
+        let mut names: Vec<_> = fs::read_dir(&state)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["current.json", "generations"], "{case:?}");
+        assert!(fixture.final_path("0.4.0").is_dir());
+        assert!(!fixture.final_path("0.5.0").exists());
+    }
+    // The mutation lock was released and the committed state still refreshes.
+    assert_eq!(fixture.install("0.5.0").unwrap().to_string(), "0.5.0");
+    assert_ne!(fixture.current(), generation);
+}
+
+#[test]
+fn a_stalled_target_ends_at_its_deadline_and_the_installation_can_be_retried() {
+    let fixture = Fixture::new();
+    let deadlines = distribution::Deadlines {
+        target: std::time::Duration::from_millis(300),
+        ..Default::default()
+    };
+    for case in [
+        ("manifest.json", false),
+        (".tar.zst", false),
+        (".tar.zst", true),
+    ] {
+        let (result, stalled) = stalled_install(&fixture, "0.4.0", case, deadlines);
+        rejected(result, "exceeded its 0.300-second download deadline");
+        assert_eq!(stalled, 1, "{case:?}");
+        untouched(&fixture);
+        // The refresh itself completed, so its generation stays committed.
+        assert!(fixture.current().join("timestamp.json").is_file());
+    }
+    assert_eq!(fixture.install("0.4.0").unwrap().to_string(), "0.4.0");
 }

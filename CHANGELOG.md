@@ -14,6 +14,16 @@ Product versions are independent of distribution and state schema versions.
 - Add deterministic fixed-seed mutation tests for archives, repository
   declarations, state, identity, and manifest records, and version, selector,
   and path parsers. They use an in-tree generator and add no dependency.
+- Require managed directories to be owned by the effective user or by root, in
+  addition to having no group or world write permission. Another user's
+  directory is rejected whatever its mode, and the diagnostic names both user
+  IDs. A manager run as root now rejects a home that another user owns.
+- Bound a TUF metadata refresh to 120 seconds and each target read to 60
+  seconds plus one second per 32 KiB of signed length. An expired deadline fails
+  the operation, releases the mutation lock, and publishes no metadata
+  generation.
+- Enable arithmetic overflow checks in release builds, so an overflow stops the
+  manager instead of wrapping silently.
 
 ## 0.1.7 - 2026-12-07
 

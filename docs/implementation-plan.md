@@ -925,6 +925,65 @@ with the host `mkfifo` command. Coverage-guided fuzzing, fault injection below
 the filesystem API, and independent security review remain separate work.
 Production endpoints and trust remain unconfigured.
 
+## Security hardening, 2026-12-08
+
+This checkpoint changes behavior in three places and updates the specification
+with them. Dependency versions, `Cargo.lock`, and state formats are unchanged,
+and the product version stays 0.1.7.
+
+Managed directories must be owned by the effective user or by root, in addition
+to the existing rule against group or world write permission. The check is in
+the one function that every home, state, staging, release, and cleanup path
+already calls, so inspection and lifecycle operations apply it alike. Project
+pin directories and linked toolchains keep their separate policy. A manager run
+as root now rejects a home that another user owns; that consequence was
+accepted with the change. An unprivileged test cannot create a directory that
+another user owns, so the test passes the effective user ID to the ownership
+check directly and also confirms that a root-owned system directory is
+accepted. Rejection of a real foreign-owned home was not exercised.
+
+A metadata refresh is bounded to 120 seconds and each target read to 60 seconds
+plus one second per 32 KiB of signed length. An expired deadline fails the
+operation and takes no metadata checkpoint, because tough writes its datastore
+without atomic replacement and a started write can outlive the cancelled
+request. Tests stall the fixture transport before a response, inside a body,
+and after tough has stored newer authenticated metadata, under a 300 ms
+deadline. They confirm that the committed generation, the installed release,
+and the absence of a private working copy are preserved, and that a retry in
+the same process succeeds, which also shows the mutation lock was released.
+The defaults were not measured against a real endpoint; none exists.
+
+Release builds enable arithmetic overflow checks for the whole dependency
+graph, matching the debug profile that the tests already run under.
+
+Each new test was run once against the code with its defence removed and
+failed: without the ownership comparison, with the deadlines ignored, and with
+a checkpoint taken on expiry. The sources were then restored.
+
+Checks ran against the locked graph on macOS ARM64, each toolchain selected by
+placing its `bin` directory first in `PATH`:
+
+| Compiler | Debug/release builds, both binaries | Tests | Formatting | Clippy, warnings denied | CLI/runtime checks | Source package verification |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rust 1.85.0 | Passed | 287 passed | Passed | Passed | Passed | Not run |
+| Rust 1.99.1 | Passed | 287 passed | Passed | Passed | Passed | Passed, offline |
+| Rust 1.100.1, rustup stable | Passed | 287 passed | Passed | Passed | Passed | Not run |
+
+There are 172 named cases: 118 shared unit cases executed by both binary
+harnesses, plus 54 integration cases. Formatting includes both standalone
+native fixtures; runtime checks include guard rejection and restricted-PATH
+execution of the release binaries. The 60-file source package was verified
+from the working tree before the change was committed. On the 1.99.1 and stable
+toolchains the bundled `rust-objcopy` could not load its LLVM library, so Cargo
+warned that debug information was not stripped; the release binaries were
+built and passed their checks.
+
+Linux x86_64 musl and macOS x86_64 are checked by CI, not locally. A dependency
+audit was not rerun, since the locked graph is unchanged. Behavior under a real
+slow network, ownership rejection as root or in a container with mismatched
+user IDs, and independent security review remain separate work. Production
+endpoints and trust remain unconfigured.
+
 ## Production prerequisites and release boundary
 
 Operational release readiness requires completion of Stages 1–4 and independent

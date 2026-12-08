@@ -342,13 +342,17 @@ ancestor directories request mode 0700; the umask can only remove permissions.
 Staging creation explicitly requests this mode rather than relying on allocator
 defaults. Published archive directories are normalized to 0755. Existing owned
 directories (including state/generation/transaction parents, bootstrap/update
-parents, and installed release directories used for selection) must be real and
-have no group/world write bits. Reject unsafe permissions without chmod or
-silently trusting their contents. Non-writable 0750/0755 directories remain
-compatible. Home validation also applies to offline state inspection. This Unix
-mode-bit policy assumes the user's chosen ancestors and filesystem access
-controls are trusted; it does not change arbitrary existing ancestors, project
-pin directories, or unauthenticated linked toolchains.
+parents, and installed release directories used for selection) must be real, be
+owned by the effective user or by root, and have no group/world write bits.
+Mode bits alone are not enough: a directory's owner can repopulate it or change
+its mode at any time. Reject unsafe ownership or permissions without chown,
+chmod, or silently trusting the contents; the ownership diagnostic names the
+owner and the current user. A manager run as root therefore rejects a home that
+another user owns. Non-writable 0750/0755 directories remain compatible. Home
+validation also applies to offline state inspection. This Unix policy assumes
+the user's chosen ancestors and filesystem access controls are trusted; it does
+not check or change arbitrary existing ancestors, project pin directories, or
+unauthenticated linked toolchains.
 
 State updates use an exclusive temporary file in the destination directory,
 sync the file, atomically replace the destination, and sync the directory.
@@ -446,7 +450,8 @@ exists only in the test harness, unreachable from the production executable.
 tough's mutable datastore is private to a refresh. Before returning from refresh
 (including rejection after authenticated advances), and after each target read,
 validate its complete bounded JSON store and copy the replay state to a new
-immutable generation: `root.json`, `timestamp.json`, `snapshot.json`,
+immutable generation, except after an expired deadline as described below:
+`root.json`, `timestamp.json`, `snapshot.json`,
 `targets.json`, and `latest_known_time.json`. For pinned tough 0.24.0, delegated
 role bytes are fetched and verified on every load; their version floors remain
 in the persisted signed snapshot. Do not accumulate superseded numbered delegated
@@ -470,6 +475,17 @@ then target-specific bounds apply to target reads. Classification follows that
 client phase, so metadata and target endpoints may share a URL prefix. The
 request budget includes subsequent target fetches. There are no fixture
 clock/environment switches in the production CLI.
+
+Byte and request budgets bound how much a server can send, not how long it
+takes. A refresh and each target read therefore also have a wall-clock deadline,
+so a stalled or trickling server cannot hold the mutation lock indefinitely. The
+whole metadata refresh has 120 seconds. A target read has 60 seconds plus one
+second for every 32 KiB of its signed length. When a deadline expires, fail the
+operation, discard the private datastore, and do not copy it to a new
+generation: tough does not replace datastore files atomically, and a write it
+has already started can outlive the cancelled request. The last committed
+generation stays current, and the next refresh fetches again whatever the
+abandoned one had authenticated. There is no user-facing deadline override.
 
 The repository uses root, targets, snapshot, and timestamp roles. Target namespaces
 are `releases/`, `qleisliup/`, and `channels/`, with separate delegated targets
