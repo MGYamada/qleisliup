@@ -113,3 +113,50 @@ final CI results at that time. Tagging and GitHub releases are separate operatio
 Cargo behavior is documented in the official [package command](https://doc.rust-lang.org/cargo/commands/cargo-package.html),
 [publish command](https://doc.rust-lang.org/cargo/commands/cargo-publish.html), and
 [manifest reference](https://doc.rust-lang.org/cargo/reference/manifest.html).
+
+## GitHub release
+
+Immutable releases were enabled for this repository on 2026-12-08. A release
+published from then on is fixed at publication:
+
+- its tag cannot be moved, and cannot be deleted while the release exists;
+- its assets cannot be modified or deleted;
+- its title and notes stay editable;
+- its tag name can never be used again, even after the release is deleted.
+
+Releases published earlier, 0.1.7 and before, are not covered. GitHub does not
+document whether an asset can be added after publication, so treat the asset
+list as final when the release is published.
+
+Create every release in this order:
+
+1. Create the release as a draft for the reviewed release commit.
+2. Attach every asset to the draft: the verified `.crate` archive and
+   `SHA256SUMS`.
+3. Check the draft. Its tag or target must name the release commit, and each
+   attached asset must be the local file that `SHA256SUMS` lists.
+4. Publish the draft.
+
+```sh
+gh release create v<version> --draft --verify-tag \
+  --title "qleisliup v<version>" --notes-file <notes> \
+  target/package/qleisliup-<version>.crate SHA256SUMS
+gh release view v<version> --json tagName,targetCommitish,isDraft,assets
+gh release edit v<version> --draft=false
+```
+
+`--verify-tag` stops when the tag is not on the remote yet. When the release is
+to create the tag instead, replace it with `--target <full-commit-SHA>`.
+
+Never publish first and attach afterward. Correct a mistake found after
+publication with a new version. Do not delete the release to repair it: the
+assets would be gone and the version's tag name could not be used again.
+
+GitHub records an attestation for each immutable release that covers its tag,
+commit, and assets. `gh release verify v<version>` and
+`gh release verify-asset v<version> <file>` check it. The attestation is an
+audit aid for the source release. It is not a trust root for the manager and
+does not replace TUF.
+
+This section describes the order and authorizes nothing. Creating a tag or a
+release still requires separate authorization.

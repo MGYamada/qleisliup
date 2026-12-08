@@ -1011,6 +1011,17 @@ transport accepts, its default timeouts and tries, and the absence of a
 redirect setting) were read from the locked source. The full suites were not
 rerun for this documentation change.
 
+After a separate confirmation for each change, immutable releases and required
+full commit-SHA pinning for Actions were enabled in the repository settings on
+2026-12-08. Both values were read back through the GitHub API. The publishing
+guide gains the draft, attach, check, publish order that immutable releases
+require. The `gh` options it names were read from the help of gh 2.106.1. No
+tag or release was created, so the order itself is unexercised, and release
+0.1.7 reports that it is not immutable. In a CI run started after the pinning
+change, the guideline job passed with its pinned checkout step. The compiler
+and host jobs of that run had not concluded when this record was written, and
+CodeQL default setup was not observed under the new policy.
+
 The proposed thresholds, expiry intervals, and deadline defaults are untested
 against any real repository. Naming custodians, choosing the first-executable
 verification method, deciding on a revocation channel, staging acceptance, and

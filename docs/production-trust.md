@@ -82,9 +82,10 @@ installed. Decide before activation whether one is needed (see open items).
   timestamp. A client must never see metadata that references an absent object.
 - Stage and validate every declared host for a version before promoting a
   channel. Toolchain and manager promotion stay independent.
-- Source releases and CI inputs should be immutable as well: enable immutable
-  releases and require full commit-SHA pinning for Actions in the repository
-  settings, and keep both enabled.
+- Source releases and CI inputs are immutable as well. Immutable releases and
+  required full commit-SHA pinning for Actions were enabled in the repository
+  settings on 2026-12-08. Keep both enabled, and follow the release order in
+  the [publishing guide](publishing.md#github-release).
 
 ## Client activation checklist
 

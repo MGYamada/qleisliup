@@ -28,6 +28,9 @@ Product versions are independent of distribution and state schema versions.
   and to the tests that hold it in place, and a production trust plan with the
   activation gate, a proposed role layout, a client checklist, and the options
   for verifying the first executable. Neither configures production trust.
+- Document the draft, attach, check, publish order for GitHub releases. The
+  repository now uses immutable releases, which fix a release's tag and assets
+  when it is published.
 
 ## 0.1.7 - 2026-12-07
 
