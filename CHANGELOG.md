@@ -31,6 +31,11 @@ Product versions are independent of distribution and state schema versions.
 - Document the draft, attach, check, publish order for GitHub releases. The
   repository now uses immutable releases, which fix a release's tag and assets
   when it is published.
+- Update the pinned `serde_json` from 1.0.145 to 1.0.157 for RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650, and RUSTSEC-2026-0659. The lockfile replaces `ryu` with
+  `zmij`. The locked build does not enable the `raw_value` feature that the
+  first two advisories concern. qleisliup, tough, and olpc-cjson, the only
+  crates that use `serde_json` here, deserialize no map with a boolean key.
 
 ## 0.1.7 - 2026-12-07
 
