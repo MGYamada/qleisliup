@@ -6,7 +6,8 @@ each defense in place. It describes the implementation as it is; the
 distribution is not configured, so the distribution rows describe behavior that
 is implemented and tested against fixtures but not yet reachable from a
 released executable. The conditions for enabling it are in the
-[production trust plan](production-trust.md).
+[production trust plan](production-trust.md). Report a suspected vulnerability
+privately, as the [security policy](../SECURITY.md) describes.
 
 ## What is protected
 
@@ -33,6 +34,8 @@ released executable. The conditions for enabling it are in the
    releases must be writable only by the user who runs the manager, or by root.
 5. **Managed tool to manager.** A candidate manager is executed once, as a
    version probe, before it is published.
+6. **Dependencies and CI inputs to the source build.** Crates and actions come
+   from third parties. The lockfile and commit SHAs fix which bytes are used.
 
 The user who owns the manager home, the user's environment variables and
 command line, root, the kernel, and the filesystem are trusted.
@@ -130,6 +133,8 @@ the user's home directory.
   `inspection_rejects_unsafe_home_and_installed_release_directories`,
   `a_symlinked_home_or_release_tree_is_never_trusted`,
   `managed_directories_must_be_owned_by_the_effective_user_or_root`.
+  CI also runs the owner rule against real foreign and root ownership, where
+  sudo is available: `scripts/check_ownership.sh`.
 - State is read without following links and without blocking, bounded to 1 MiB:
   `bounded_reads_reject_links_and_special_files_without_blocking`,
   `bounded_metadata_rejects_oversized_files`.
@@ -163,6 +168,24 @@ A signed `qleisliup` binary that misbehaves when probed.
 
 The probe does execute the candidate. It is authenticated first, and running
 it is not a sandbox.
+
+### Compromised dependency or build input
+
+Publishes a crate version or changes an action that the source build consumes,
+but cannot write this repository.
+
+| Attack | Defense | Enforced by |
+| --- | --- | --- |
+| A different crate version enters a build unreviewed | Direct dependencies are pinned with `=`; `Cargo.lock` is tracked and packaged; CI builds with `--locked` or `--frozen` and fails when the lockfile changes | `Cargo.toml`; the `rust` jobs of `.github/workflows/ci.yml` |
+| A locked version is later found vulnerable, or is yanked | An audit checks every locked package against the RustSec advisory database and the crates.io index, weekly and on each change to the dependency files; Dependabot alerts and security updates are enabled | `deny.toml`; `.github/workflows/audit.yml`; repository settings |
+| A dependency comes from another registry or a Git source, or carries an unreviewed license | crates.io is the only allowed source, and every license expression must be satisfiable from an allow-list | `deny.toml` |
+| An action reference is repointed to other code | Actions are referenced by full commit SHA, which the repository requires; workflow tokens are read-only and are not left in the checkout; Dependabot is configured to propose action updates for review | repository setting; `.github/workflows/`; `.github/dependabot.yml` |
+| A published source release is altered | Immutable releases fix the tag and assets at publication, and a ruleset refuses to update or delete a `v*` tag | repository settings; the [publishing guide](publishing.md#github-release) |
+
+The audit reports known problems only. It is not a required check, so a new
+advisory does not block unrelated work, and GitHub disables its schedule after
+60 days without repository activity. The repository also has secret scanning
+with push protection and CodeQL default setup for Rust and workflow files.
 
 ## Non-goals
 
@@ -204,6 +227,14 @@ it is not a sandbox.
 - **First download of `qleisliup-init`.** TUF protects everything the
   bootstrap executable fetches, not the executable itself. See the production
   trust plan.
+- **Unflagged dependency versions.** A malicious or defective crate version
+  that no advisory names is not detected. A change of pin is reviewed by hand.
+- **Build environment.** The Rust toolchain that rustup installs, the CI
+  runner images, system packages, and the audit action's container are
+  trusted. Builds are not checked for reproducibility.
+- **Unsigned release tags.** Tags up to 0.1.7 are unsigned. The publishing
+  guide requires a signed tag from the next release. Until one exists, the
+  origin of a tag rests on GitHub access control and immutable releases.
 
 ## Keeping this document true
 

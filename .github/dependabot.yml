@@ -1,0 +1,11 @@
+# Version updates for the pinned GitHub Actions only.
+#
+# Cargo has no entry on purpose: dependencies are pinned to exact versions and
+# changed deliberately. Dependabot security updates for Cargo are enabled
+# separately in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"

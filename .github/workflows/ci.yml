@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Verify AGENTS.md and CLAUDE.md
@@ -70,7 +70,9 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Prepare Rust toolchain
         run: rustup toolchain install '${{ matrix.toolchain }}' --profile minimal --component clippy --component rustfmt --target '${{ matrix.target }}'
       - name: Prepare Linux linker
@@ -93,6 +95,8 @@ jobs:
         run: cargo +${{ matrix.toolchain }} test --frozen --all-targets --target '${{ matrix.target }}'
       - name: Smoke-check CLI, local links, and compiler proxies
         run: sh scripts/check_cli.sh 'target/${{ matrix.target }}/debug/qleisliup'
+      - name: Check the owner rule against real foreign and root ownership
+        run: sh scripts/check_ownership.sh 'target/${{ matrix.target }}/debug/qleisliup'
       - name: Build native manager candidates
         run: cargo +${{ matrix.toolchain }} build --release --frozen --bins --target '${{ matrix.target }}'
       - name: Check native operation without Rust, Lean, Python, or build tools
