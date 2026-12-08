@@ -1087,7 +1087,7 @@ fn an_ancestor_declaration_selects_only_an_installed_exact_release_and_is_named(
     }
 
     // The nearest declaration decides; a malformed one is never skipped in
-    // favour of a farther declaration or the default.
+    // favor of a farther declaration or the default.
     declare("0.3.0");
     let nearest = fixture.project.join(PIN);
     fixture.pin("0.4.0");

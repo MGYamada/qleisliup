@@ -745,6 +745,10 @@ install command updates the manager implicitly.
 
 ## References
 
+- The [threat model](threat-model.md) maps each adversary and attack class to
+  its defense and to the tests that hold it in place.
+- The [production trust plan](production-trust.md) lists the decisions and
+  evidence required before distribution is enabled.
 - [The Update Framework specification](https://theupdateframework.github.io/specification/latest/)
   defines metadata roles, root rotation, expiry, and verified target retrieval.
 - [tough RepositoryLoader](https://docs.rs/tough/0.24.0/tough/struct.RepositoryLoader.html)

@@ -956,7 +956,7 @@ The defaults were not measured against a real endpoint; none exists.
 Release builds enable arithmetic overflow checks for the whole dependency
 graph, matching the debug profile that the tests already run under.
 
-Each new test was run once against the code with its defence removed and
+Each new test was run once against the code with its defense removed and
 failed: without the ownership comparison, with the deadlines ignored, and with
 a checkpoint taken on expiry. The sources were then restored.
 
@@ -983,6 +983,49 @@ audit was not rerun, since the locked graph is unchanged. Behavior under a real
 slow network, ownership rejection as root or in a container with mismatched
 user IDs, and independent security review remain separate work. Production
 endpoints and trust remain unconfigured.
+
+## Threat model and production trust plan, 2026-12-08
+
+This checkpoint adds documentation. `docs/threat-model.md` states the assets,
+trust boundaries, and adversaries, and maps each attack class to its defense,
+its implementation, and the tests that hold it in place. It also lists
+non-goals and accepted risks. `docs/production-trust.md` turns the production
+prerequisites below into an activation gate with a proposed role layout,
+rotation and recovery responses, a client activation checklist, and the options
+for verifying the first `qleisliup-init` download. It proposes values for
+review and approves none. No key, metadata, endpoint, or release was created,
+and `Source::official()` still fails closed.
+
+The specification and the Cargo-free plan link to both documents, and
+`AGENTS.md` and `CLAUDE.md` gain one identical line pointing to the threat
+model. No runtime source changed; the spelling of one test comment and one
+earlier record was corrected.
+
+Checks performed: each of the 74 test names the threat model cites was matched
+to a function under `src` or `tests`; relative links in the changed documents
+resolve; `AGENTS.md` and `CLAUDE.md` are identical at 80 lines and 4,386 bytes;
+formatting passed on Rust 1.85.0, 1.99.1, and 1.100.1; and the
+`local_selection` suite, which holds the corrected comment, passed its 29 cases
+on Rust 1.99.1. The statements about tough 0.24.0 (the URL schemes its default
+transport accepts, its default timeouts and tries, and the absence of a
+redirect setting) were read from the locked source. The full suites were not
+rerun for this documentation change.
+
+After a separate confirmation for each change, immutable releases and required
+full commit-SHA pinning for Actions were enabled in the repository settings on
+2026-12-08. Both values were read back through the GitHub API. The publishing
+guide gains the draft, attach, check, publish order that immutable releases
+require. The `gh` options it names were read from the help of gh 2.106.1. No
+tag or release was created, so the order itself is unexercised, and release
+0.1.7 reports that it is not immutable. In a CI run started after the pinning
+change, the guideline job passed with its pinned checkout step. The compiler
+and host jobs of that run had not concluded when this record was written, and
+CodeQL default setup was not observed under the new policy.
+
+The proposed thresholds, expiry intervals, and deadline defaults are untested
+against any real repository. Naming custodians, choosing the first-executable
+verification method, deciding on a revocation channel, staging acceptance, and
+independent review remain open decisions recorded in the plan.
 
 ## Production prerequisites and release boundary
 

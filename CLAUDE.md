@@ -51,6 +51,7 @@ Use TUF through `tough` with its persistent datastore as the distribution
 acceptance authority. Preserve expiry and rollback checks. Do not add bespoke
 signing. Production endpoints and initial trust remain unconfigured. Keep
 fixture keys isolated from production and fail closed without production trust.
+Update the [threat model](docs/threat-model.md) with any change to a defense.
 
 Stage and verify before publication. Never overwrite an installed release.
 Preserve remembered identities across uninstall. An install receipt records

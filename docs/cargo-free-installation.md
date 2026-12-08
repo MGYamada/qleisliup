@@ -124,6 +124,11 @@ Keep `Source::official()` closed until the approved public configuration and
 live repository pass acceptance. Do not add an end-user endpoint/root override
 or a Cargo fallback to make an unconfigured client appear operational.
 
+The [production trust plan](production-trust.md) turns these conditions into an
+activation gate with proposed values, a client checklist, and the options for
+verifying the first executable. The [threat model](threat-model.md) states what
+they defend against.
+
 ## Preparation available in this repository
 
 Maintainers can build and inspect the native manager candidates:
