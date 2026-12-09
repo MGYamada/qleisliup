@@ -333,7 +333,9 @@ executables; authenticates the manager channel and immutable identities; and
 rejects downgrade/republication. It stages within bin, persists authenticated
 identities before rename, and replaces only the manager file. Existing TUF state,
 toolchain records, releases, pins, defaults, links, proxies, and ownership marker
-are preserved. Same-version refresh still checks the authenticated manifest.
+are preserved. After success it names each proxy link that the managed bin lacks
+and the command that adds one, and creates none. Same-version refresh still
+checks the authenticated manifest.
 Errors after publication report the changed state truthfully; interrupted
 pre-publication transactions preserve the old manager and can retry.
 
@@ -349,6 +351,7 @@ prerequisites below before these commands can perform live installations.
 | Unsupported host | Fail before downloading or changing state. |
 | Invalid manager target, download/interruption/staging failure | Keep the old manager and its proxies usable. |
 | Valid self-update | Replace only the manager; proxy links still work; pins/defaults/releases remain unchanged. |
+| Self-update of a bin bootstrapped before a proxy name existed | Replace only the manager; name each absent proxy link and the command that adds one; create no link and keep the ownership marker. |
 | Self-update proposes an older manager | Reject downgrade. |
 | Cargo/package-manager-owned executable | Refuse self-replacement and name the owning installation method when known. |
 | Managed executable invoked through a symlink or filesystem case alias | Accept its canonical path while retaining destination and identity checks. |
@@ -1091,6 +1094,66 @@ as root meets a user-owned home. How Dependabot treats the new configuration
 file is unobserved. No signing key is configured, no tag was signed, and the
 release order remains unexercised. Linux x86_64 musl and macOS x86_64 are
 covered by CI only.
+
+## Missing proxy notice (#24), 2026-12-09
+
+Self update replaces only the manager. A bin that an older manager bootstrapped
+therefore keeps lacking the proxy names added since, and the update said
+nothing about it: `qleisliup which qlilint` resolved the installed tool while
+the managed bin had no `qlilint` link. After a successful self update,
+including a same-version one, the manager now writes a note to stderr that
+names each of its nine proxy names with no entry in the managed bin and the
+command that adds one. It creates no link, leaves any existing entry alone, and
+keeps the ownership marker. No defense changed, so the threat model is as
+before.
+
+The manager that performs the update writes the note. The published 0.1.6
+manager cannot print it while it updates itself. A manager with this behavior
+reports on its next self update.
+
+The regression rewrites a bootstrapped fixture home into what 0.1.6 published:
+the ownership marker with the bytes 0.1.6 wrote, eight proxy links, and the
+manager identity in the legacy `identities.json`. The TUF datastore and the
+channel history still come from the current implementation.
+`self_update_names_missing_proxies_and_preserves_a_schema_2_layout` updates
+that home twice, the second time at the same version. Each time it finds the
+note for `qlilint`, a bin whose only changed entry is the manager, and an
+unchanged legacy ledger. It then adds the link by hand, finds no note, and
+updates again under the schema 2 marker.
+`self_update_neither_reports_nor_replaces_an_existing_command_at_a_proxy_name`
+occupies the name with a file, a dangling symlink, and a directory. The schema 1
+regression now expects the note for `qlirgo`, `qlinties`, and `qlilint`, and
+bootstrap expects none. The public CLI test rejects a note on any failed
+command.
+
+Checks performed on macOS ARM64: Rust 1.85.0, 1.99.1, and 1.100.1 each passed
+the locked build, 291 regular test executions, formatting, Clippy with warnings
+denied, the CLI smoke check, the release build, the runtime guard, and the
+Cargo-free check. Rust 1.99.1 verified the source package, which still holds
+63 files. The `rust-objcopy` warning recorded on 2026-12-08 recurred on 1.99.1
+and 1.100.1.
+
+The opt-in pair qualification ran on Rust 1.99.1 against the 1.99.1 release
+build of this change. The kernel and the four qlirgo executables came from the
+published macOS ARM64 archives of Qleisli and qlirgo 0.3.1. The SHA-256 of each
+archive matched the stored `SHA256SUMS` and the digest that GitHub reports for
+the release asset, and each executable matched its archive member. The compiler
+was built locally from the published `qleisli` 0.3.1 crate, whose SHA-256
+matched in the same two ways. The test started from the 0.1.6 layout above,
+installed and selected the pair, and updated the fixture manager to the
+candidate. It found the note for `qlilint`, no `qlilint` entry, the unchanged
+marker, and `which qlilint` from the candidate resolving the installed
+executable. After the link was added by hand, direct and proxied JSON matched
+for `qleisli check`, `qlirgo check`, `qlirgo lint`, and `qlilint` on a nonempty
+qrate, with developer tools trapped on PATH and no further request.
+
+Not performed: no test reaches the lines of the CLI that write the note after
+the success line, because the production source is unconfigured and
+`self update` fails closed before them. They were read, not executed. The
+fixture's 0.1.6 manager is a stand-in that reports that version, so no update
+was performed by the published 0.1.6 executable. Linux x86_64 musl and macOS
+x86_64 are covered by CI only, and the qualification on Linux x86_64 that the
+issue describes was not rerun.
 
 ## Production prerequisites and release boundary
 

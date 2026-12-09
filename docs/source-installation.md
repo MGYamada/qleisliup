@@ -95,5 +95,6 @@ qlirgo +formal check
 Run `check` from a qrate with an edition `2026` manifest. The proxy uses the
 declared kernel when `QLEISLI_KERNEL` is unset. The Qleisli 0.3.0 and qlirgo
 0.2.0 pair retains schema 2 and `qlinties`.
-Self-update preserves existing proxy layouts. Add missing symlinks explicitly
-after updating, including `qlilint` for the 0.3.1 pair.
+Self-update preserves existing proxy layouts and names each proxy link that the
+managed bin lacks. Add missing symlinks explicitly after updating, including
+`qlilint` for the 0.3.1 pair.

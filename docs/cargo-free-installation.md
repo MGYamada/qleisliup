@@ -57,9 +57,10 @@ Bootstrap creates the manager and nine proxies but installs no toolchain. An
 install never changes the default; `default stable` resolves the locally observed
 stable version and stores that exact identity. A repository pin takes precedence
 over the global default, and changing the default does not rewrite that pin.
-`self update` updates only the bootstrap-owned manager. Selection and proxy
-execution stay offline, and a missing toolchain never triggers an implicit build
-or download. Users can retain several installed versions simultaneously.
+`self update` updates only the bootstrap-owned manager and names the proxy links
+that its bin lacks, without creating them. Selection and proxy execution stay
+offline, and a missing toolchain never triggers an implicit build or download.
+Users can retain several installed versions simultaneously.
 
 ## Deliverables and ownership
 

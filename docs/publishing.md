@@ -63,9 +63,12 @@ QLEISLIUP_QUALIFY_QLEISLI_COMMIT=e36e64bee474b5bef58b7bb258778b3c89c5a2c9 \
 cargo test --frozen --bin qleisliup qualify_published_pair_with_manager_candidate -- --ignored
 ```
 
-This opt-in test uses isolated TUF metadata. It installs the toolchain, updates
-the test manager to the actual release candidate, and compares direct and
-proxied checks and lint operations with developer tools trapped on PATH.
+This opt-in test uses isolated TUF metadata. It starts from the bin layout and
+ledger file that qleisliup 0.1.6 published, installs the toolchain, and updates
+the test manager to the actual release candidate. It checks that the update
+names the absent `qlilint` link without creating it or changing the ownership
+marker, adds the link by hand, and compares direct and proxied checks and lint
+operations with developer tools trapped on PATH.
 
 ### Verify the source package
 
