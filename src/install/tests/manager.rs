@@ -951,7 +951,7 @@ fn failure_after_rename_reports_publication_and_needs_no_version_pointer_repair(
 // Use an independently verified upstream binary inventory and an actual manager
 // candidate. The enclosing TUF repository is still the isolated test fixture.
 #[test]
-#[ignore = "requires verified v0.3.1 binaries and a built v0.1.7 manager"]
+#[ignore = "requires verified v0.3.1 binaries and a built v0.1.8 manager"]
 fn qualify_published_pair_with_manager_candidate() {
     let input = |name| PathBuf::from(std::env::var_os(name).expect(name));
     let bin = input("QLEISLIUP_QUALIFY_BIN");

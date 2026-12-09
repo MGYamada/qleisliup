@@ -1,8 +1,8 @@
-# qleisliup 0.1.7 implementation plan
+# qleisliup 0.1.8 implementation plan
 
 ## Delivery boundary
 
-Development is temporarily suspended at version 0.1.7 while the maintainer
+Development is temporarily suspended at version 0.1.8 while the maintainer
 focuses on developing Qleisli itself.
 
 The current delivery is **Stage 4: bootstrap and manager self-update**, following
@@ -10,7 +10,7 @@ offline selection, exact defaults/pins, local links, Unix proxies, and TUF
 transactional toolchain installation, together
 with the adopted [specification](specification.md), development files, tests,
 and CI. Production endpoints/trust remain unconfigured. The Cargo package
-version is 0.1.7, prepared for source distribution on crates.io and GitHub. The
+version is 0.1.8, prepared for source distribution on crates.io and GitHub. The
 package includes no prebuilt manager binary or available Qleisli distribution.
 
 Current development and release CI pin Rust 1.99.1 and validate Rust 1.85.0
@@ -1178,6 +1178,55 @@ fixture's 0.1.6 manager is a stand-in that reports that version, so no update
 was performed by the published 0.1.6 executable. Linux x86_64 musl and macOS
 x86_64 are covered by CI only, and the qualification on Linux x86_64 that the
 issue describes was not rerun.
+
+## Version 0.1.8 preparation validation, 2026-12-09
+
+Cargo.toml and the root Cargo.lock entry identify qleisliup 0.1.8. README, the
+specification, this plan, the publishing guide, and the source installation
+guide use that version, with registry installation explicitly conditional on
+publication. CHANGELOG turns its unreleased section into the 0.1.8 record, and
+new release notes summarize it. Prior release records and historical version
+examples are retained. Development remains temporarily suspended while the
+maintainer focuses on Qleisli itself. Apart from the label of the opt-in
+qualification test, this preparation changes no Rust source, dependency
+version, or state format.
+
+Checks performed on macOS ARM64 with the locked graph: Rust 1.85.0, 1.99.1, and
+1.100.1 each passed the build, 291 regular test executions, formatting
+including both native fixtures, Clippy with warnings denied, the CLI smoke
+check, the release build, the runtime guard, and the Cargo-free check. The
+debug and release executables report 0.1.8. Rust 1.99.1 listed and verified the
+source package from the uncommitted tree. It holds 64 files: the 0.1.8 release
+notes are the addition. The `rust-objcopy` warning recorded on 2026-12-08
+recurred on 1.99.1 and 1.100.1.
+
+The opt-in pair qualification passed on Rust 1.99.1 against the 1.99.1 release
+build of 0.1.8. Its inputs are the ones recorded above for #24. The stored
+macOS ARM64 archives of the Qleisli kernel and of qlirgo 0.3.1, and the stored
+`qleisli` 0.3.1 crate, matched the stored `SHA256SUMS` again, and the kernel
+and the four qlirgo executables matched their archive members. The compiler is
+the local build kept from that qualification. It was not rebuilt.
+
+A preview of `Cargo.lock` against RustSec data, read through the OSV API, and
+against the crates.io index found no advisory and no yanked version among the
+215 registry packages. It is not the audit that the publishing guide requires.
+
+Not performed: `cargo audit`, the dependency audit workflow for the release
+commit, `cargo publish --dry-run`, package verification from a clean release
+commit, and the extracted-source and isolated-install checks belong to the
+release preflight. They wait for the merged commit. Linux x86_64 musl and macOS
+x86_64 are covered by CI only.
+
+The maintainer created an ed25519 SSH signing key on 2026-12-09 and registered
+it on GitHub as a signing key. The registered key equals the local public key,
+and this checkout is configured to sign with it and to verify against an
+allowed-signers file that names it. The key needs the maintainer's passphrase.
+With the same configuration, the maintainer signed a throwaway tag in a scratch
+repository, and `git tag -v` reported a good signature from that key. No
+release tag has been signed, and how GitHub marks a pushed tag is unobserved,
+so the signed-tag step of the release order is still unexercised. No tag,
+GitHub release, or registry upload was created, and this record authorizes
+none.
 
 ## Production prerequisites and release boundary
 
