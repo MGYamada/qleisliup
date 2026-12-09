@@ -2,6 +2,14 @@
 
 Product versions are independent of distribution and state schema versions.
 
+## Unreleased
+
+- Record the 0.1.8 release in the implementation plan, and bring the threat
+  model's statement about release tags up to date. The 0.1.8 tag is signed and
+  GitHub reports it verified. No setting enforces signing.
+- Read the tagged commit from the remote when checking a draft release. The
+  draft's `targetCommitish` field holds a branch name, not that commit.
+
 ## 0.1.8 - 2026-12-09
 
 - Add adversarial tests without changing manager behavior. They cover every tar

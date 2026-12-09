@@ -1228,6 +1228,47 @@ so the signed-tag step of the release order is still unexercised. No tag,
 GitHub release, or registry upload was created, and this record authorizes
 none.
 
+## Version 0.1.8 release, 2026-12-09
+
+The maintainer authorized the release. The release commit is
+`dc8a0f8a828b64a62b943c9b597b5178c8cb3763`, the merge of the preparation
+above. All six host and compiler jobs, the guideline check, the dependency
+audit workflow, and CodeQL passed on it.
+
+Preflight on macOS ARM64, from a clean checkout of that commit: Rust 1.99.1 and
+1.85.0 each passed the frozen build, 291 regular test executions, formatting,
+Clippy with warnings denied, the CLI smoke check, the release build, the
+runtime guard, and the Cargo-free check. Rust 1.99.1 listed and verified the
+package of 64 files, and `cargo publish --dry-run` left the archive unchanged
+byte for byte. The extracted source passed the same tests and checks, and an
+isolated `cargo install` produced both executables, which report 0.1.8.
+cargo-audit 0.23.0 with warnings denied reported nothing for the 216 locked
+dependencies against RustSec database commit
+`94bf588e60c2b4779286058de56a44d65725d6ec` (1,630 advisories).
+
+crates.io lists 0.1.8 with the size and the SHA-256 of that archive,
+`dbe675dce923e05f8665f86b1165e5fba61b032490032d1b162077be1d8112cc`.
+
+The release order of the publishing guide ran in full for the first time. The
+maintainer signed the tag with the SSH key recorded above. Before the push,
+`git tag -v` reported a good signature and the tag named the release commit.
+GitHub reports the tag as verified. The release was created as a draft with
+the archive and `SHA256SUMS`. Both assets were downloaded from the draft and
+matched the local files byte for byte, and the draft was then published.
+GitHub reports the release as immutable. `gh release verify` succeeded for
+the release, and `gh release verify-asset` for each asset.
+
+One step of the guide did not check what it described. The `targetCommitish`
+field of the draft held the branch name `main`, not the release commit. The
+guide now reads the tagged commit from the remote. The threat model now
+states that the 0.1.8 tag is signed and that no setting enforces signing.
+
+Not performed: the pair qualification was not rerun on the release commit. It
+ran on the preparation tree, whose Rust sources equal the release commit.
+Stable Rust was not part of the preflight. Nobody tried to change the
+published release, so the immutability that GitHub reports was read, not
+tested.
+
 ## Production prerequisites and release boundary
 
 Operational release readiness requires completion of Stages 1–4 and independent

@@ -153,9 +153,16 @@ git push origin v<version>
 gh release create v<version> --draft --verify-tag \
   --title "qleisliup v<version>" --notes-file <notes> \
   target/package/qleisliup-<version>.crate SHA256SUMS
-gh release view v<version> --json tagName,targetCommitish,isDraft,assets
+git ls-remote origin 'refs/tags/v<version>^{}'
+gh release view v<version> --json tagName,isDraft,assets
 gh release edit v<version> --draft=false
 ```
+
+`git ls-remote` prints the commit that the pushed tag names. Do not read it
+from the draft: its `targetCommitish` field holds a branch name. Each asset in
+the `gh release view` output carries its SHA-256 `digest`. Compare it with
+`SHA256SUMS` and with the local file, or download the draft's assets and
+compare the bytes.
 
 Signing needs a GPG or SSH key that Git is configured to sign with
 (`user.signingkey`, and `gpg.format ssh` for an SSH key). GitHub marks the tag
