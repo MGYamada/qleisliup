@@ -27,7 +27,7 @@ See the [local toolchain setup](docs/source-installation.md#use-the-formal-relea
 
 The maintainer has decided to temporarily suspend qleisliup development
 to focus on developing Qleisli itself. qleisliup is therefore on hold
-at version **0.1.7**.
+at version **0.1.8**.
 
 ## Security
 

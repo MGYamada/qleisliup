@@ -2,7 +2,7 @@
 
 Product versions are independent of distribution and state schema versions.
 
-## Unreleased
+## 0.1.8 - 2026-12-09
 
 - Add adversarial tests without changing manager behavior. They cover every tar
   entry type and hostile names, modes, and sizes; the zstd window limit;
@@ -53,6 +53,7 @@ Product versions are independent of distribution and state schema versions.
   replaces only the manager: it creates no link and keeps the ownership marker.
   A bin bootstrapped by 0.1.6 has no `qlilint` link, and one bootstrapped
   before 0.1.6 also has no `qlirgo` or `qlinties` link (#24).
+- Update the Cargo package, both executables, and current documentation to 0.1.8.
 
 ## 0.1.7 - 2026-12-07
 
