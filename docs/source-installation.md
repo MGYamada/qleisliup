@@ -52,9 +52,11 @@ for tool in qli qleisli qlirgo qlinties qlilint qlifmt qlidoc qargo qlippy; do
     ln -s qleisliup "$cargo_bin/$tool"
 done
 qleisliup toolchain link dev /absolute/path/to/local/toolchain
-qli +dev --version
+qli +dev --help
 ```
 
+The last command prints the selected compiler's help through the proxy. Qleisli
+0.3.1 has no `--version` flag and rejects it as a usage error.
 Ensure that directory is on PATH. If Cargo was installed with a custom `--root`,
 use its `bin` directory instead. The local toolchain must contain executable
 `bin/qleisli`; compiler-only local builds are accepted and remain unauthenticated.

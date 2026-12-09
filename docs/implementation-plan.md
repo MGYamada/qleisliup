@@ -1095,6 +1095,30 @@ file is unobserved. No signing key is configured, no tag was signed, and the
 release order remains unexercised. Linux x86_64 musl and macOS x86_64 are
 covered by CI only.
 
+## Source guide smoke command (#25), 2026-12-09
+
+The local-toolchain quickstart in the source installation guide ended with
+`qli +dev --version`. Qleisli 0.3.1 has no such flag: the proxy launched the
+compiler correctly, and the compiler rejected the argument. The quickstart now
+ends with `qli +dev --help`. Only documentation changed. Manager behavior, the
+`qleisliup --version` checks, and the formal-pair walkthrough are as before.
+
+Checks performed on macOS ARM64 with the qleisliup 0.1.7 debug build, an
+isolated home, a proxy symlink named `qli`, and a local link to the Qleisli
+0.3.1 compiler kept from the 0.1.7 pair qualification. Cargo records that
+compiler as installed from the unpacked `qleisli` 0.3.1 crate, and the SHA-256
+of the crate file matched the stored upstream `SHA256SUMS`. `qli +dev --version`
+exited with status 2, an empty stdout, and usage on stderr. `qli +dev --help`
+exited with status 0, usage on stdout, and an empty stderr. The compiler gave
+the same two results when invoked directly. `git diff --check` passed,
+`AGENTS.md` and `CLAUDE.md` stayed identical, and the relative links in the
+changed files resolved.
+
+Not performed: the issue reports Linux x86_64, which was not rerun here. The
+quickstart's links in the Cargo `bin` directory were not created; a scratch
+proxy directory stood in for it. No Rust source changed, so the Rust checks
+were not rerun.
+
 ## Missing proxy notice (#24), 2026-12-09
 
 Self update replaces only the manager. A bin that an older manager bootstrapped
