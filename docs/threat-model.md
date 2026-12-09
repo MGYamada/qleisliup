@@ -232,9 +232,12 @@ with push protection and CodeQL default setup for Rust and workflow files.
 - **Build environment.** The Rust toolchain that rustup installs, the CI
   runner images, system packages, and the audit action's container are
   trusted. Builds are not checked for reproducibility.
-- **Unsigned release tags.** Tags up to 0.1.7 are unsigned. The publishing
-  guide requires a signed tag from the next release. Until one exists, the
-  origin of a tag rests on GitHub access control and immutable releases.
+- **Release tag signatures.** Tags up to 0.1.7 are unsigned, and their origin
+  rests on GitHub access control and the tag ruleset. The 0.1.8 tag is signed
+  with the maintainer's SSH key, and GitHub reports it verified. Signing is a
+  step of the publishing guide that no setting enforces. A signature names the
+  key that made the tag. It does not show that the tagged source was reviewed,
+  and that key is a single key on the maintainer's machine.
 
 ## Keeping this document true
 
