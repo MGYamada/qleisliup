@@ -130,6 +130,28 @@ pub(crate) fn update(home: &Home, host: &str) -> Result<ExactVersion> {
     run(home, host, mode, Source::official()?, &|_| Ok(()))
 }
 
+// Self update replaces only the manager, so a bin that an older manager
+// bootstrapped lacks the proxy names added since. Name them and the command
+// that adds one. This reads the directory and changes nothing: a name with any
+// existing entry is someone's command and is neither reported nor replaced.
+pub(crate) fn missing_proxy_notice(home: &Home) -> Option<String> {
+    let bin = home.path.join("bin");
+    let missing: Vec<_> = proxies()
+        .filter(|proxy| {
+            fs::symlink_metadata(bin.join(proxy))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "note: {} has no proxy link for: {}\nnote: self update never adds proxy links; to add one, run `ln -s qleisliup <name>` in that directory\n",
+        bin.display(),
+        missing.join(", ")
+    ))
+}
+
 pub(crate) fn run<T: Transport + Clone + 'static>(
     home: &Home,
     host: &str,
@@ -371,13 +393,17 @@ async fn transaction<T: Transport + Clone + 'static>(
     Ok(version)
 }
 
-#[cfg(unix)]
-fn make_proxies(bin: &Path) -> Result<()> {
-    for proxy in LEGACY_PROXIES
+// Every proxy name this manager knows, in the order bootstrap creates them.
+fn proxies() -> impl Iterator<Item = &'static str> {
+    LEGACY_PROXIES
         .into_iter()
         .chain(QLIRGO_PROXIES)
         .chain([QLILINT_PROXY])
-    {
+}
+
+#[cfg(unix)]
+fn make_proxies(bin: &Path) -> Result<()> {
+    for proxy in proxies() {
         std::os::unix::fs::symlink("qleisliup", bin.join(proxy))
             .map_err(|e| Error::file(&bin.join(proxy), e))?;
     }

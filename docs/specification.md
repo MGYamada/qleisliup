@@ -215,7 +215,7 @@ operation invokes Cargo or builds a toolchain.
 | `pin <version>` | Atomically create or update the declaration in the current directory using an exact version. No install, parent-directory write, or default change. Refuse a malformed existing declaration or a symlink destination. |
 | `toolchain link <name> <path>` | Register a canonical local toolchain root without copying or authenticating it. |
 | `toolchain unlink <name>` | Remove the registration only; do not delete its directory. |
-| `self update` | Authenticate and replace only a bootstrap-owned qleisliup executable. Never change toolchain contents, pins, or the default. Reject external installations, downgrades, and changed remembered identities. |
+| `self update` | Authenticate and replace only a bootstrap-owned qleisliup executable. Never change toolchain contents, pins, or the default. Reject external installations, downgrades, and changed remembered identities. Name the proxy links that the managed bin lacks without creating them. |
 
 `show` identifies the selection source as command line, environment, repository
 declaration (with its path), or global default. It displays the Qleisli and std
@@ -733,6 +733,21 @@ receipt must be updated after rename. A same-version update still authenticates
 the manifest and checks the remembered identity, then reuses the executable.
 Refuse channel rollback below the observed manager high-water mark and candidate
 versions below the running version.
+
+Self update never creates, replaces, or removes a proxy link, and never rewrites
+the ownership marker. A bin that an older manager bootstrapped therefore still
+lacks the proxy names added since: a schema 2 layout has no `qlilint`, and a
+schema 1 layout has no `qlirgo`, `qlinties`, or `qlilint`. After a successful
+update, including a same-version one, the manager writes a note to stderr after
+the success line. The note names the managed bin and each of the nine proxy
+names that has no entry there, and gives the command that adds one:
+`ln -s qleisliup <name>`, run in that directory. A name with any existing entry
+is neither reported nor touched, whatever that entry is. With no absent name
+there is no note. A failed update prints none. The note does not change the
+exit status, and a failure to write it is ignored because the update is already
+published. The manager that performs the update writes the note, so it covers
+the names that manager knows. A manager from before this behavior prints
+nothing, and the updated manager reports on its next self update.
 
 Before replacement, failures leave the old manager usable. Errors after rename
 report completed publication and any unconfirmed durability. A killed process

@@ -79,6 +79,28 @@ fn bootstrapped() -> Fixture {
     apply(&fixture, Mode::Bootstrap).unwrap();
     fixture
 }
+// Rewrite a bootstrapped home into what qleisliup 0.1.6 published: a schema 2
+// ownership marker, eight proxy links without `qlilint`, and the manager
+// identity in the legacy ledger file. Returns the marker bytes.
+fn rewrite_as_schema_2_layout(fixture: &Fixture) -> Vec<u8> {
+    let bin = fixture.home.path.join("bin");
+    fs::remove_file(bin.join("qlilint")).unwrap();
+    let marker = format!(r#"{{"schema":2,"host":"{}","authenticated":true}}"#, host()).into_bytes();
+    write(&bin.join(".qleisliup-managed.json"), &marker);
+    let managers = fixture.home.manager_identities().unwrap();
+    fs::remove_dir_all(fixture.home.path.join("identities")).unwrap();
+    write(
+        &fixture.home.path.join("identities.json"),
+        &serde_json::to_vec(&json!({"schema":1,"releases":{},"managers":managers})).unwrap(),
+    );
+    marker
+}
+fn missing(fixture: &Fixture, names: &str) -> Option<String> {
+    Some(format!(
+        "note: {} has no proxy link for: {names}\nnote: self update never adds proxy links; to add one, run `ln -s qleisliup <name>` in that directory\n",
+        fixture.home.path.join("bin").display()
+    ))
+}
 fn contents(path: &Path) -> BTreeMap<String, Vec<u8>> {
     fs::read_dir(path)
         .unwrap()
@@ -281,6 +303,7 @@ fn bootstrap_publishes_a_complete_manager_and_both_proxy_families() {
         assert!(output.status.success());
         assert_eq!(output.stdout, b"qleisliup 0.1.0\n");
     }
+    assert_eq!(lifecycle::missing_proxy_notice(&fixture.home), None);
     assert!(!fixture.home.path.join("toolchains").exists());
     assert!(!fixture.home.path.join("settings.json").exists());
     assert!(!fixture.home.path.join("links.json").exists());
@@ -303,8 +326,85 @@ fn self_update_accepts_legacy_ownership_and_preserves_its_proxy_layout() {
     refresh(&mut fixture, "0.1.1", 2);
     apply(&fixture, update_mode(&fixture, "0.1.0")).unwrap();
     assert_eq!(fs::read(marker).unwrap(), ownership);
-    assert!(!bin.join("qlirgo").exists());
-    assert!(!bin.join("qlinties").exists());
+    for tool in ["qlirgo", "qlinties", "qlilint"] {
+        assert!(fs::symlink_metadata(bin.join(tool)).is_err());
+    }
+    assert_eq!(
+        lifecycle::missing_proxy_notice(&fixture.home),
+        missing(&fixture, "qlirgo, qlinties, qlilint")
+    );
+}
+
+#[test]
+fn self_update_names_missing_proxies_and_preserves_a_schema_2_layout() {
+    let mut fixture = Fixture::new();
+    refresh(&mut fixture, "0.1.6", 1);
+    apply(&fixture, Mode::Bootstrap).unwrap();
+    let marker = rewrite_as_schema_2_layout(&fixture);
+    let bin = fixture.home.path.join("bin");
+    let ledger = fs::read(fixture.home.path.join("identities.json")).unwrap();
+    let mut layout = contents(&bin);
+    assert_eq!(layout.len(), 10); // The manager, eight links, and the marker.
+    refresh(&mut fixture, "0.1.7", 2);
+    for running in ["0.1.6", "0.1.7"] {
+        // The second pass is a same-version update, which reports as well.
+        assert_eq!(
+            apply(&fixture, update_mode(&fixture, running))
+                .unwrap()
+                .to_string(),
+            "0.1.7"
+        );
+        layout.insert("qleisliup".into(), native("0.1.7", "valid"));
+        assert_eq!(contents(&bin), layout);
+        assert_eq!(layout[".qleisliup-managed.json"], marker);
+        assert_eq!(
+            fs::read(fixture.home.path.join("identities.json")).unwrap(),
+            ledger
+        );
+        assert_eq!(
+            lifecycle::missing_proxy_notice(&fixture.home),
+            missing(&fixture, "qlilint")
+        );
+    }
+    // The documented recovery quiets the notice. The marker stays at schema 2
+    // and the layout remains updatable with the extra link in place.
+    symlink("qleisliup", bin.join("qlilint")).unwrap();
+    assert_eq!(lifecycle::missing_proxy_notice(&fixture.home), None);
+    refresh(&mut fixture, "0.1.8", 3);
+    apply(&fixture, update_mode(&fixture, "0.1.7")).unwrap();
+    assert_eq!(lifecycle::missing_proxy_notice(&fixture.home), None);
+    assert_eq!(
+        fs::read(bin.join(".qleisliup-managed.json")).unwrap(),
+        marker
+    );
+    assert_eq!(
+        fs::read_link(bin.join("qlilint")).unwrap(),
+        Path::new("qleisliup")
+    );
+}
+
+#[test]
+fn self_update_neither_reports_nor_replaces_an_existing_command_at_a_proxy_name() {
+    let occupants: [fn(&Path); 3] = [
+        |path| write(path, b"#!/bin/sh\necho an unrelated command\n"),
+        |path| symlink("/nonexistent/elsewhere", path).unwrap(),
+        |path| fs::create_dir(path).unwrap(),
+    ];
+    for occupy in occupants {
+        let mut fixture = Fixture::new();
+        refresh(&mut fixture, "0.1.6", 1);
+        apply(&fixture, Mode::Bootstrap).unwrap();
+        rewrite_as_schema_2_layout(&fixture);
+        let name = fixture.home.path.join("bin/qlilint");
+        occupy(&name);
+        let before = fs::symlink_metadata(&name).unwrap();
+        refresh(&mut fixture, "0.1.7", 2);
+        apply(&fixture, update_mode(&fixture, "0.1.6")).unwrap();
+        assert_eq!(lifecycle::missing_proxy_notice(&fixture.home), None);
+        let after = fs::symlink_metadata(&name).unwrap();
+        assert_eq!(after.ino(), before.ino());
+        assert_eq!(after.file_type(), before.file_type());
+    }
 }
 
 #[test]
@@ -910,6 +1010,7 @@ fn qualify_published_pair_with_manager_candidate() {
     fixture.add_bundle(version, host, manifest, archive);
     refresh(&mut fixture, "0.1.6", 2);
     apply(&fixture, Mode::Bootstrap).unwrap();
+    let marker = rewrite_as_schema_2_layout(&fixture);
     let version = ExactVersion::parse(version).unwrap();
     let selector = Selector::Release(version.clone());
     run(
@@ -933,6 +1034,34 @@ fn qualify_published_pair_with_manager_candidate() {
     );
     let requests = fixture.requests.load(Ordering::Relaxed);
     let root = fixture.home.path.join("toolchains").join(root);
+    // The update started from the layout that 0.1.6 published, so `qlilint` has
+    // no link. The update reports it and migrates nothing, and the candidate
+    // resolves the installed tool all the same.
+    let managed = fixture.home.path.join("bin");
+    assert_eq!(
+        lifecycle::missing_proxy_notice(&fixture.home),
+        missing(&fixture, "qlilint")
+    );
+    assert!(fs::symlink_metadata(managed.join("qlilint")).is_err());
+    assert_eq!(
+        fs::read(managed.join(".qleisliup-managed.json")).unwrap(),
+        marker
+    );
+    let which = Command::new(manager_path(&fixture))
+        .args(["which", "qlilint"])
+        .current_dir(&fixture.home.path)
+        .env("QLEISLIUP_HOME", &fixture.home.path)
+        .env_remove("QLEISLIUP_TOOLCHAIN")
+        .output()
+        .unwrap();
+    assert!(which.status.success());
+    assert_eq!(
+        which.stdout,
+        format!("{}\n", root.join("bin/qlilint").display()).into_bytes()
+    );
+    // The documented recovery: one relative link, added by hand.
+    symlink("qleisliup", managed.join("qlilint")).unwrap();
+    assert_eq!(lifecycle::missing_proxy_notice(&fixture.home), None);
     let project = fixture.home.path.join("qualification-project");
     write(
         &project.join("Qlirgo.toml"),

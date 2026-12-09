@@ -26,11 +26,10 @@ fn run(executable: &Path, home: &Path, args: &[&str]) -> Output {
 fn failed(output: Output, status: i32, diagnostic: &str) {
     assert_eq!(output.status.code(), Some(status));
     assert!(output.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(diagnostic),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(diagnostic), "{stderr}");
+    // Only a successful self update names missing proxy links.
+    assert!(!stderr.contains("note:"), "{stderr}");
 }
 fn write_json(path: &Path, value: serde_json::Value) {
     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();

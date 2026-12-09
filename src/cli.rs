@@ -45,6 +45,7 @@ default stable stores an installed exact version and never follows later updates
 Lifecycle mutations reclaim bounded stale private staging under the home lock.
 
 Self update requires a bootstrap-owned manager; external installations are refused.
+It replaces only the manager and names the proxy links that bin lacks.
 
 Design contract: docs/specification.md
 Implementation stages: docs/implementation-plan.md
@@ -165,6 +166,7 @@ fn local_name(value: &OsString) -> Result<String> {
 }
 
 pub(crate) fn run(args: &[OsString]) -> Result<()> {
+    let mut notice = None;
     let output = match parse(args)? {
         Command::Help => HELP.to_owned(),
         Command::Version => format!("qleisliup {}\n", env!("CARGO_PKG_VERSION")),
@@ -222,14 +224,22 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
             format!("repository toolchain available: {version}\n")
         }
         Command::SelfUpdate => {
-            let version = crate::manager::update(&Home::from_environment()?, current_host()?)?;
+            let home = Home::from_environment()?;
+            let version = crate::manager::update(&home, current_host()?)?;
+            notice = crate::manager::missing_proxy_notice(&home);
             format!("managed qleisliup available: {version}\n")
         }
     };
-    std::io::stdout()
+    let written = std::io::stdout()
         .lock()
         .write_all(output.as_bytes())
-        .map_err(|error| Error::operational(format!("cannot write output: {error}")))
+        .map_err(|error| Error::operational(format!("cannot write output: {error}")));
+    if let Some(notice) = notice {
+        // The update is already published. An unwritable stderr must not
+        // report it as failed, so this advisory write is best effort.
+        let _ = std::io::stderr().lock().write_all(notice.as_bytes());
+    }
+    written
 }
 
 fn inspect(leading: Option<&Selector>, tool: Option<&str>) -> Result<String> {

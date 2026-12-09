@@ -48,6 +48,11 @@ Product versions are independent of distribution and state schema versions.
 - End the local-toolchain quickstart in the source installation guide with
   `qli +dev --help`. Qleisli 0.3.1 has no `--version` flag and rejects it as a
   usage error (#25).
+- Name the proxy links that the managed bin lacks after a successful
+  `qleisliup self update`, with the command that adds one. Self update still
+  replaces only the manager: it creates no link and keeps the ownership marker.
+  A bin bootstrapped by 0.1.6 has no `qlilint` link, and one bootstrapped
+  before 0.1.6 also has no `qlirgo` or `qlinties` link (#24).
 
 ## 0.1.7 - 2026-12-07
 
